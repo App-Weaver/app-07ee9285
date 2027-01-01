@@ -23,7 +23,7 @@ import type { Card, TableState } from "@/lib/poker/types";
 import { isVariantPlayable } from "@/lib/poker/variants";
 import { ensurePokerSchema } from "@/lib/schema";
 
-const MAX_HUMAN_SEATS = 8;
+const MAX_HUMAN_SEATS = 6;
 
 function maskCard(card: Card, index: number): Card {
   return {
@@ -202,7 +202,7 @@ export async function POST(
   if (body.action === "join") {
     if (seatIndex === -1) {
       if (state.seats.length >= MAX_HUMAN_SEATS) {
-        return NextResponse.json({ error: "Room is full (8 human seats max)." }, { status: 400 });
+        return NextResponse.json({ error: "Room is full (6 human seats max)." }, { status: 400 });
       }
       const displayName = sanitizeDisplayName(body.displayName) ?? defaultName;
       const newSeat = {

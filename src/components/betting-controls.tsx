@@ -1,7 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { canSeatOpenBetting, getCurrentPhase, type BetAction } from "@/lib/poker/engine";
+import {
+  canSeatOpenBetting,
+  CHIP_INCREMENT,
+  getCurrentPhase,
+  roundToChipIncrement,
+  type BetAction,
+} from "@/lib/poker/engine";
 import { formatCardShort } from "@/lib/poker/evaluator";
 import type { TableState } from "@/lib/poker/types";
 import { getVariantById } from "@/lib/poker/variants";
@@ -51,7 +57,7 @@ export function BettingControls({
   const maxTotalBet = human ? human.currentBet + human.chips : 0;
   const minRaiseTarget = Math.min(
     maxTotalBet,
-    Math.max(state.currentBet + state.minRaise, state.ante * 2),
+    roundToChipIncrement(Math.max(state.currentBet + state.minRaise, state.ante * 2)),
   );
 
   const turnKey = `${state.handNumber}-${state.phaseIndex}-${state.currentTurnIndex}-${minRaiseTarget}`;
@@ -465,8 +471,14 @@ export function BettingControls({
   }
 
   // 7. No-Limit Betting Controls (thumb-zone, keyboard accessible, ARIA-labeled)
-  const potHalf = Math.min(maxTotalBet, Math.max(minRaiseTarget, state.currentBet + Math.round(state.pot / 2)));
-  const potFull = Math.min(maxTotalBet, Math.max(minRaiseTarget, state.currentBet + state.pot));
+  const potHalf = Math.min(
+    maxTotalBet,
+    Math.max(minRaiseTarget, roundToChipIncrement(state.currentBet + state.pot / 2)),
+  );
+  const potFull = Math.min(
+    maxTotalBet,
+    Math.max(minRaiseTarget, roundToChipIncrement(state.currentBet + state.pot)),
+  );
   const canRaise = (openCheck.allowed || toCall > 0) && human.chips > toCall;
 
   return (
@@ -554,7 +566,7 @@ export function BettingControls({
             type="range"
             min={minRaiseTarget}
             max={maxTotalBet}
-            step={Math.max(5, Math.floor(state.ante / 2))}
+            step={CHIP_INCREMENT}
             value={Math.min(maxTotalBet, Math.max(minRaiseTarget, raiseAmount))}
             onChange={(e) => setRaiseAmount(Number(e.target.value))}
             aria-label="No-Limit bet or raise amount"

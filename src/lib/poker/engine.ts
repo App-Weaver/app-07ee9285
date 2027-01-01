@@ -40,8 +40,24 @@ export const CPU_PERSONAS: CpuPersona[] = [
 ];
 
 export const STARTING_STACK = 1000;
-export const DEFAULT_ANTE = 10;
+export const CHIP_INCREMENT = 5;
+export const DEFAULT_ANTE = 5;
+export const MAX_CPU_PLAYERS = 5;
 export const TURN_TIMER_MS = 25000;
+
+export const DEFAULT_LOCAL_CPU_DIFFICULTIES: CpuDifficulty[] = [
+  "rookie",
+  "casual",
+  "tight",
+  "aggressive",
+  "shark",
+];
+
+/** Rounds any monetary amount to an increment of $5. */
+export function roundToChipIncrement(amount: number): number {
+  if (amount <= 0) return 0;
+  return Math.max(CHIP_INCREMENT, Math.round(amount / CHIP_INCREMENT) * CHIP_INCREMENT);
+}
 
 let announcementSeq = 1;
 
@@ -116,9 +132,43 @@ export function createShuffledDeck(seed?: string, decks = 1): Card[] {
 export function createSoloTable(
   playerName: string,
   bankroll: number,
-  options?: { isDailyChallenge?: boolean; dailySeed?: string },
+  options?: {
+    isDailyChallenge?: boolean;
+    dailySeed?: string;
+    cpuDifficulties?: CpuDifficulty[];
+  },
 ): TableState {
-  const humanChips = Math.max(200, Math.min(bankroll, 2500));
+  const humanChips = roundToChipIncrement(Math.max(200, Math.min(bankroll, 2500)));
+  const requestedDiffs =
+    options?.cpuDifficulties && options.cpuDifficulties.length > 0
+      ? options.cpuDifficulties.slice(0, MAX_CPU_PLAYERS)
+      : DEFAULT_LOCAL_CPU_DIFFICULTIES;
+
+  const nameCounts = new Map<string, number>();
+  const cpuSeats: SeatState[] = requestedDiffs.map((diff, idx) => {
+    const persona = CPU_PERSONAS.find((p) => p.difficulty === diff) ?? CPU_PERSONAS[1];
+    const seen = (nameCounts.get(persona.name) ?? 0) + 1;
+    nameCounts.set(persona.name, seen);
+    const displayCpuName = seen > 1 ? `${persona.name} ${seen}` : persona.name;
+    return {
+      id: `cpu-${idx + 1}`,
+      seatIndex: idx + 1,
+      name: displayCpuName,
+      isHuman: false,
+      isCpu: true,
+      difficulty: diff,
+      chips: STARTING_STACK,
+      cards: [],
+      folded: false,
+      allIn: false,
+      sittingOut: false,
+      satOutByGhost: false,
+      currentBet: 0,
+      totalContribution: 0,
+      hasActedThisRound: false,
+    };
+  });
+
   const seats: SeatState[] = [
     {
       id: "human",
@@ -136,23 +186,7 @@ export function createSoloTable(
       totalContribution: 0,
       hasActedThisRound: false,
     },
-    ...CPU_PERSONAS.map((cpu, idx) => ({
-      id: `cpu-${idx + 1}`,
-      seatIndex: idx + 1,
-      name: cpu.name,
-      isHuman: false,
-      isCpu: true,
-      difficulty: cpu.difficulty,
-      chips: STARTING_STACK,
-      cards: [],
-      folded: false,
-      allIn: false,
-      sittingOut: false,
-      satOutByGhost: false,
-      currentBet: 0,
-      totalContribution: 0,
-      hasActedThisRound: false,
-    })),
+    ...cpuSeats,
   ];
 
   const defaultVariant = options?.isDailyChallenge
@@ -191,7 +225,7 @@ export function createSoloTable(
         "polite",
       ),
     ],
-    actionLog: ["Table opened with 8 seats (You + 7 difficulty-tuned CPUs)."],
+    actionLog: [`Table opened with ${seats.length} seats (You + ${cpuSeats.length} CPUs, $${DEFAULT_ANTE} ante).`],
     isDailyChallenge: options?.isDailyChallenge,
     dailySeed: options?.dailySeed,
   };
@@ -839,10 +873,15 @@ export function applyBetAction(state: TableState, seatIndex: number, action: Bet
     }
 
     const maxTotalBet = actor.currentBet + actor.chips;
-    const targetBet =
+    const minTarget = Math.min(
+      maxTotalBet,
+      roundToChipIncrement(next.currentBet + Math.max(CHIP_INCREMENT, next.minRaise)),
+    );
+    const snappedRequested =
       action.type === "all-in"
         ? maxTotalBet
-        : Math.min(maxTotalBet, Math.max(next.currentBet + next.minRaise, action.amount));
+        : Math.min(maxTotalBet, Math.max(minTarget, roundToChipIncrement(action.amount)));
+    const targetBet = snappedRequested;
     const added = Math.max(0, targetBet - actor.currentBet);
     actor.chips -= added;
     actor.currentBet += added;
@@ -2057,16 +2096,26 @@ export function resolveShowdown(state: TableState): TableState {
     }
 
     if (variant.splitPot.type === "lowest-spade-hole" && spadeWinner && lowestSpadeCard) {
-      const highHalf = Math.ceil(potItem.amount / 2);
-      const lowHalf = potItem.amount - highHalf;
+      const totalUnits = Math.floor(potItem.amount / CHIP_INCREMENT);
+      const remainderLoose = potItem.amount - totalUnits * CHIP_INCREMENT;
+      const highHalfUnits = Math.ceil(totalUnits / 2);
+      const lowHalfUnits = totalUnits - highHalfUnits;
+      const highHalf = highHalfUnits * CHIP_INCREMENT + remainderLoose;
+      const lowHalf = lowHalfUnits * CHIP_INCREMENT;
 
-      // Distribute high half
-      const highShare = Math.floor(highHalf / highWinners.length);
-      let highRem = highHalf - highShare * highWinners.length;
-      for (const w of highWinners) {
-        const extra = highRem > 0 ? 1 : 0;
-        if (highRem > 0) highRem--;
-        awardChips(w.id, highShare + extra, `High Hand (${bestHighEval!.description})`);
+      // Distribute high half in $5 chip increments
+      const baseUnits = Math.floor(highHalfUnits / highWinners.length);
+      let remUnits = highHalfUnits - baseUnits * highWinners.length;
+      for (let wi = 0; wi < highWinners.length; wi++) {
+        const w = highWinners[wi];
+        const extraUnit = remUnits > 0 ? 1 : 0;
+        if (remUnits > 0) remUnits--;
+        const loose = wi === 0 ? remainderLoose : 0;
+        awardChips(
+          w.id,
+          (baseUnits + extraUnit) * CHIP_INCREMENT + loose,
+          `High Hand (${bestHighEval!.description})`,
+        );
       }
 
       // Distribute low spade half
@@ -2091,12 +2140,16 @@ export function resolveShowdown(state: TableState): TableState {
           `No player held a spade face down in the hole — the High Hand scoops the full ${potItem.label}.`,
         );
       }
-      const share = Math.floor(potItem.amount / highWinners.length);
-      let rem = potItem.amount - share * highWinners.length;
-      for (const w of highWinners) {
-        const extra = rem > 0 ? 1 : 0;
-        if (rem > 0) rem--;
-        awardChips(w.id, share + extra, bestHighEval!.description);
+      const totalUnits = Math.floor(potItem.amount / CHIP_INCREMENT);
+      const remainderLoose = potItem.amount - totalUnits * CHIP_INCREMENT;
+      const baseUnits = Math.floor(totalUnits / highWinners.length);
+      let remUnits = totalUnits - baseUnits * highWinners.length;
+      for (let wi = 0; wi < highWinners.length; wi++) {
+        const w = highWinners[wi];
+        const extraUnit = remUnits > 0 ? 1 : 0;
+        if (remUnits > 0) remUnits--;
+        const loose = wi === 0 ? remainderLoose : 0;
+        awardChips(w.id, (baseUnits + extraUnit) * CHIP_INCREMENT + loose, bestHighEval!.description);
       }
       const wildNote = bestHighEval?.wildExplanation
         ? ` — Wilds: ${bestHighEval.wildExplanation}`
@@ -2413,7 +2466,9 @@ export function runCpuStep(state: TableState): TableState {
       ) {
         const betSize = Math.min(
           seat.chips,
-          Math.max(state.ante * 2, Math.round(state.pot * (0.3 + persona.aggression * 0.35))),
+          roundToChipIncrement(
+            Math.max(state.ante * 2, Math.round(state.pot * (0.3 + persona.aggression * 0.35))),
+          ),
         );
         if (betSize >= seat.chips) {
           return applyHereYouGoRecipientBet(state, idx, { type: "all-in" });
@@ -2454,7 +2509,9 @@ export function runCpuStep(state: TableState): TableState {
       if (canOpen && (strength > persona.tightness + 0.15 || roll < persona.bluffRate)) {
         const betSize = Math.min(
           seat.chips,
-          Math.max(state.ante * 2, Math.round(state.pot * (0.35 + persona.aggression * 0.4))),
+          roundToChipIncrement(
+            Math.max(state.ante * 2, Math.round(state.pot * (0.35 + persona.aggression * 0.4))),
+          ),
         );
         if (betSize >= seat.chips) {
           return applyBetAction(state, idx, { type: "all-in" });
@@ -2476,7 +2533,9 @@ export function runCpuStep(state: TableState): TableState {
     ) {
       const raiseTarget = Math.min(
         seat.currentBet + seat.chips,
-        state.currentBet + Math.max(state.minRaise, Math.round(state.pot * 0.5)),
+        roundToChipIncrement(
+          state.currentBet + Math.max(state.minRaise, Math.round(state.pot * 0.5)),
+        ),
       );
       return applyBetAction(state, idx, { type: "raise", amount: raiseTarget });
     }

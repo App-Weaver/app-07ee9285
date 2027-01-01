@@ -1,11 +1,50 @@
 "use client";
 
 import { getLocalDateKey } from "@/lib/date-key";
-import type { MetaProgress } from "./types";
+import { DEFAULT_LOCAL_CPU_DIFFICULTIES, MAX_CPU_PLAYERS } from "./engine";
+import type { CpuDifficulty, MetaProgress } from "./types";
 
 const META_KEY = "hrp_meta_progress_v1";
 const GUEST_ID_KEY = "hrp_guest_id_v1";
 const GUEST_NAME_KEY = "hrp_guest_name_v1";
+const CPU_CONFIG_KEY = "hrp_local_cpus_v1";
+
+const VALID_DIFFICULTIES: CpuDifficulty[] = [
+  "rookie",
+  "casual",
+  "tight",
+  "tricky",
+  "aggressive",
+  "pro",
+  "shark",
+];
+
+export function loadLocalCpuDifficulties(): CpuDifficulty[] {
+  if (typeof window === "undefined") return [...DEFAULT_LOCAL_CPU_DIFFICULTIES];
+  try {
+    const raw = window.localStorage.getItem(CPU_CONFIG_KEY);
+    if (!raw) return [...DEFAULT_LOCAL_CPU_DIFFICULTIES];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [...DEFAULT_LOCAL_CPU_DIFFICULTIES];
+    const valid = parsed
+      .filter((d): d is CpuDifficulty => typeof d === "string" && VALID_DIFFICULTIES.includes(d as CpuDifficulty))
+      .slice(0, MAX_CPU_PLAYERS);
+    return valid.length > 0 ? valid : [...DEFAULT_LOCAL_CPU_DIFFICULTIES];
+  } catch {
+    return [...DEFAULT_LOCAL_CPU_DIFFICULTIES];
+  }
+}
+
+export function saveLocalCpuDifficulties(difficulties: CpuDifficulty[]): void {
+  if (typeof window === "undefined") return;
+  const clamped = difficulties.slice(0, MAX_CPU_PLAYERS);
+  if (clamped.length === 0) return;
+  try {
+    window.localStorage.setItem(CPU_CONFIG_KEY, JSON.stringify(clamped));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 export function getOrCreateGuestId(): string {
   if (typeof window === "undefined") return "ssr-guest";
@@ -141,9 +180,9 @@ export function getClosestMilestone(meta: MetaProgress): NextMilestone {
 
   return (
     incomplete[0] ?? {
-      label: "All Launch Milestones Complete — House Legend!",
-      current: 12,
-      target: 12,
+      label: "All Milestones Complete — House Legend!",
+      current: 15,
+      target: 15,
       percent: 100,
     }
   );

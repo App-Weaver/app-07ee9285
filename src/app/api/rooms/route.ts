@@ -53,7 +53,7 @@ export async function POST(req: NextRequest) {
 
   const code = generateInviteCode();
 
-  // Human-only table: starts with just the host seat; up to 8 human seats can join.
+  // Human-only table: starts with just the host seat; up to 6 human seats can join.
   const initialState: TableState = {
     handNumber: 1,
     stage: "variant-pick",

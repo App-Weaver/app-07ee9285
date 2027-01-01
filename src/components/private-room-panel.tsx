@@ -251,7 +251,7 @@ export function PrivateRoomPanel({
             )}
           </button>
           <span className="text-slate-400">
-            {roomState.seats.length}/8 humans seated (no CPUs)
+            {roomState.seats.length}/6 humans seated (no CPUs)
           </span>
         </div>
 

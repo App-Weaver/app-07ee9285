@@ -5,7 +5,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: "House Rules Poker",
     short_name: "House Rules",
     description:
-      "Dealer's-choice No-Limit poker with 15 playable variants, 7 difficulty-tuned CPUs, daily seeded tables, and private human-only rooms.",
+      "Dealer's-choice No-Limit poker with 15 playable variants, up to 5 customizable CPUs, daily seeded tables, and private 6-player human-only rooms.",
     start_url: "/",
     display: "standalone",
     background_color: "#06241B",

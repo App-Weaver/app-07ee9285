@@ -7,6 +7,7 @@ import {
   Calendar,
   Coins,
   LogIn,
+  SlidersHorizontal,
   Spade,
   Trophy,
   Users,
@@ -37,8 +38,11 @@ import {
   applyPaidExtraAction,
   applyPurchaseCardAction,
   collectAntesAndDeal,
+  CPU_PERSONAS,
   createSoloTable,
+  DEFAULT_ANTE,
   handleTurnTimeout,
+  MAX_CPU_PLAYERS,
   runCpuStep,
   selectDealerVariant,
   startNextHand,
@@ -47,11 +51,13 @@ import {
 import {
   getOrCreateGuestId,
   getStoredGuestName,
+  loadLocalCpuDifficulties,
   loadMetaProgress,
+  saveLocalCpuDifficulties,
   saveMetaProgress,
   setStoredGuestName,
 } from "@/lib/poker/storage";
-import type { MetaProgress, TableState } from "@/lib/poker/types";
+import type { CpuDifficulty, MetaProgress, TableState } from "@/lib/poker/types";
 import { LeaderboardPanel } from "./leaderboard-panel";
 import { PokerTable } from "./poker-table";
 import { PrivateRoomPanel } from "./private-room-panel";
@@ -87,9 +93,15 @@ export function HouseRulesPokerApp({
   const [rulesPageVariantId, setRulesPageVariantId] = useState("texas-holdem");
   const [shakeTrigger, setShakeTrigger] = useState(0);
   const [comboStep, setComboStep] = useState(0);
+  const [cpuDifficulties, setCpuDifficulties] = useState<CpuDifficulty[]>(() =>
+    loadLocalCpuDifficulties(),
+  );
+  const [showCpuSetup, setShowCpuSetup] = useState(false);
 
   const [soloState, setSoloState] = useState<TableState>(() =>
-    createSoloTable(initialUser?.name || "Player", 1000),
+    createSoloTable(initialUser?.name || "Player", 1000, {
+      cpuDifficulties: loadLocalCpuDifficulties(),
+    }),
   );
   const [dailyState, setDailyState] = useState<TableState>(() => {
     const today = getLocalDateKey();
@@ -432,6 +444,30 @@ export function HouseRulesPokerApp({
     setActiveTable((prev) => startNextHand(prev));
   };
 
+  const handleApplyLocalCpus = (nextDiffs: CpuDifficulty[]) => {
+    const clamped = nextDiffs.slice(0, MAX_CPU_PLAYERS);
+    if (clamped.length === 0) return;
+    setCpuDifficulties(clamped);
+    saveLocalCpuDifficulties(clamped);
+    setSoloState(createSoloTable(displayName, meta.bankroll, { cpuDifficulties: clamped }));
+    playChipClick(2);
+    setShowCpuSetup(false);
+  };
+
+  const handleCpuCountChange = (count: number) => {
+    const clamped = Math.max(1, Math.min(MAX_CPU_PLAYERS, count));
+    const defaults: CpuDifficulty[] = ["rookie", "casual", "tight", "aggressive", "shark"];
+    const next: CpuDifficulty[] = [];
+    for (let i = 0; i < clamped; i++) {
+      next.push(cpuDifficulties[i] ?? defaults[i] ?? "casual");
+    }
+    setCpuDifficulties(next);
+  };
+
+  const handleCpuDifficultyChange = (seatIdx: number, diff: CpuDifficulty) => {
+    setCpuDifficulties((prev) => prev.map((d, i) => (i === seatIdx ? diff : d)));
+  };
+
   const handleTimeout = useCallback(() => {
     playAlertPing();
     setActiveTable((prev) => handleTurnTimeout(prev));
@@ -543,6 +579,99 @@ export function HouseRulesPokerApp({
       <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 px-3 py-4 sm:px-4">
         {(tab === "solo" || tab === "daily") && (
           <>
+            {tab === "solo" && (
+              <section
+                aria-label="Local CPU table settings"
+                className="flex flex-col gap-2 rounded-2xl border border-emerald-700/50 bg-slate-950/80 px-4 py-2.5 text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 text-emerald-100">
+                    <span className="font-extrabold text-amber-300">
+                      Local Table: {soloState.seats.length - 1} CPU
+                      {soloState.seats.length - 1 === 1 ? "" : "s"}
+                    </span>
+                    <span className="text-slate-400">·</span>
+                    <span className="text-slate-300">
+                      ${DEFAULT_ANTE} Ante · $5 Increments
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowCpuSetup((open) => !open)}
+                    aria-expanded={showCpuSetup}
+                    className="flex min-h-[38px] items-center gap-1.5 rounded-xl border border-emerald-600/60 bg-emerald-950 px-3 py-1.5 font-bold text-emerald-200 transition-colors hover:border-amber-400 hover:text-amber-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                    {showCpuSetup ? "Hide CPU Setup" : "Configure CPUs"}
+                  </button>
+                </div>
+
+                {showCpuSetup && (
+                  <div className="mt-1 flex flex-col gap-3 border-t border-slate-800 pt-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold text-slate-200">
+                        Number of CPU Opponents (1–{MAX_CPU_PLAYERS}):
+                      </span>
+                      <div className="flex items-center gap-1.5" role="group" aria-label="CPU count">
+                        {[1, 2, 3, 4, 5].map((count) => (
+                          <button
+                            key={count}
+                            type="button"
+                            onClick={() => handleCpuCountChange(count)}
+                            aria-pressed={cpuDifficulties.length === count}
+                            className={`min-h-[40px] min-w-[40px] rounded-xl font-black transition-transform active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
+                              cpuDifficulties.length === count
+                                ? "bg-amber-400 text-slate-950"
+                                : "border border-slate-700 bg-slate-900 text-slate-200 hover:border-amber-400"
+                            }`}
+                          >
+                            {count}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
+                      {cpuDifficulties.map((diff, idx) => (
+                        <label
+                          key={idx}
+                          className="flex flex-col gap-1 rounded-xl border border-slate-800 bg-slate-900/90 p-2.5"
+                        >
+                          <span className="text-[11px] font-bold text-emerald-300">
+                            CPU Seat {idx + 1}
+                          </span>
+                          <select
+                            value={diff}
+                            onChange={(e) =>
+                              handleCpuDifficultyChange(idx, e.target.value as CpuDifficulty)
+                            }
+                            aria-label={`CPU Seat ${idx + 1} difficulty`}
+                            className="min-h-[38px] rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs font-bold text-white focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400/50"
+                          >
+                            {CPU_PERSONAS.map((p) => (
+                              <option key={p.difficulty} value={p.difficulty}>
+                                {p.name} ({p.difficulty[0].toUpperCase() + p.difficulty.slice(1)})
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      ))}
+                    </div>
+
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => handleApplyLocalCpus(cpuDifficulties)}
+                        className="min-h-[44px] rounded-xl bg-amber-400 px-5 py-2 text-xs font-black text-slate-950 transition-transform hover:bg-amber-300 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                      >
+                        Apply &amp; Deal New Table
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
+
             {tab === "daily" && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-purple-500/40 bg-purple-950/30 px-4 py-2.5 text-xs">
                 <p className="font-bold text-purple-100">

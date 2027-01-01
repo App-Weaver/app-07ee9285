@@ -17,7 +17,7 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "House Rules Poker",
   description:
-    "Dealer's-choice No-Limit poker with 15 playable variants, 7 difficulty-tuned CPUs, daily seeded challenges, and private human-only invite rooms.",
+    "Dealer's-choice No-Limit poker with 15 playable variants, up to 5 customizable CPUs, daily seeded challenges, and private 6-player human-only invite rooms.",
   appleWebApp: {
     capable: true,
     title: "House Rules",

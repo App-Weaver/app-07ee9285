@@ -56,6 +56,7 @@ export type PhaseStepType =
   | "community-flip"
   | "dealer-cross-flip"
   | "draw"
+  | "pass-cards"
   | "bet"
   | "choose-line"
   | "showdown";
@@ -72,8 +73,12 @@ export interface PhaseStep {
   flipCount?: number;
   /** For bet */
   minHandToOpen?: HandCategory;
+  /** Optional shift in starting bidder from deal order #1 (used by Pass 3-2-1 / Pass 1-2-3) */
+  betStarterShift?: number;
   /** For draw */
   maxDiscard?: number;
+  /** For pass-cards */
+  passCount?: number;
   /** For offer-up-card */
   upCardRound?: number;
 }
@@ -221,13 +226,21 @@ export interface PaidExtraPrompt {
 
 export interface FlipToBeatState {
   targetHand: EvaluatedHand | null;
-  /** Seat index holding the highest visible hand, or -1 if the Ghost Seat holds the lead */
+  /** Seat index holding the highest visible hand, -1 for Ghost Seat, or -2 for dealer opening card */
   targetSeatIndex: number | null;
+  /** Separate opening card flipped by the dealer that Player 1 must beat */
+  openingCard?: Card;
   step: "flip" | "betting";
   /** Seat index (or -1 for Ghost Seat) who most recently flipped */
   lastFlipperIndex: number;
   betTriggerReason?: string;
   actedThisCycle: string[];
+}
+
+export interface PassCardsState {
+  passCount: number;
+  /** Map of seatId -> selected card IDs to pass to the player on their right */
+  selections: Record<string, string[]>;
 }
 
 export interface PurchaseMarketSlot {
@@ -267,6 +280,7 @@ export interface ShowdownSummary {
   explanations: string[];
   potCarriedOver: number;
   ghostWon: boolean;
+  noQualifierType?: "pair" | "trips";
   satOutNextHandNames: string[];
   seatSummaries: ShowdownSeatSummary[];
   humanOutcome: "won" | "split" | "lost" | "folded" | "carryover";
@@ -310,6 +324,7 @@ export interface TableState {
   flipToBeat: FlipToBeatState | null;
   purchaseMarket: PurchaseMarketState | null;
   hereYouGo: HereYouGoState | null;
+  passCards?: PassCardsState | null;
   pendingDrawSelection: string[];
   turnDeadlineMs: number | null;
   showdown: ShowdownSummary | null;

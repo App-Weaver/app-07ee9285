@@ -217,6 +217,7 @@ export function createSoloTable(
     flipToBeat: null,
     purchaseMarket: null,
     hereYouGo: null,
+    passCards: null,
     pendingDrawSelection: [],
     turnDeadlineMs: null,
     showdown: null,
@@ -475,6 +476,7 @@ export function collectAntesAndDeal(state: TableState): TableState {
     flipToBeat: null,
     purchaseMarket: null,
     hereYouGo: null,
+    passCards: null,
     pendingDrawSelection: [],
     turnDeadlineMs: Date.now() + TURN_TIMER_MS,
     showdown: null,
@@ -554,7 +556,43 @@ export function computeSidePots(seats: SeatState[], totalPot: number): SidePot[]
 /**
  * Advances to the next phase in the VariantDefinition's declarative `phases` list.
  */
-export function advancePhase(state: TableState): TableState {
+export const HIGHEST_SHOWING_STARTER_VARIANTS = new Set([
+  "seven-card-stud",
+  "seven-card-stud-spade-split",
+  "roll-your-own",
+  "roll-your-own-spade-split",
+  "no-peeky-rafiki",
+]);
+
+function findHighestShowingBettingSeat(state: TableState): number {
+  const variant = getVariantById(state.variantId);
+  const n = state.seats.length;
+  let bestIdx = -1;
+  let bestEval: EvaluatedHand | null = null;
+
+  // Iterate in deal order (closest to dealer first) so ties go to the player closest to the dealer
+  for (let step = 1; step <= n; step++) {
+    const idx = (state.dealerIndex + step) % n;
+    const seat = state.seats[idx];
+    if (!seat || seat.folded || seat.sittingOut || seat.allIn || seat.chips <= 0) continue;
+    const upCards = seat.cards.filter((c) => c.faceUp);
+    if (upCards.length === 0) continue;
+    const ev = evaluateBestHand(upCards, variant.wildCards.ranks);
+    if (!bestEval || compareHands(ev, bestEval) > 0) {
+      bestEval = ev;
+      bestIdx = idx;
+    }
+  }
+
+  if (bestIdx !== -1) return bestIdx;
+  return findNextSeatIndex(
+    state.seats,
+    state.dealerIndex,
+    (s) => !s.folded && !s.sittingOut && !s.allIn && s.chips > 0,
+  );
+}
+
+function advancePhase(state: TableState): TableState {
   const variant = getVariantById(state.variantId);
   const active = getActiveSeats(state.seats);
 
@@ -577,6 +615,7 @@ export function advancePhase(state: TableState): TableState {
     flipToBeat: null,
     purchaseMarket: null,
     hereYouGo: null,
+    passCards: null,
     pendingDrawSelection: [],
     seats: state.seats.map((s) => ({
       ...s,
@@ -687,16 +726,58 @@ export function advancePhase(state: TableState): TableState {
         nextIndex++;
         continue;
       }
-      const firstActor = findNextSeatIndex(
-        current.seats,
-        current.dealerIndex,
-        (s) => !s.folded && !s.sittingOut && !s.allIn && s.chips > 0,
-      );
+      let firstActor: number;
+      if (HIGHEST_SHOWING_STARTER_VARIANTS.has(current.variantId)) {
+        firstActor = findHighestShowingBettingSeat(current);
+      } else if (step.betStarterShift !== undefined) {
+        const shiftFrom =
+          (current.dealerIndex + step.betStarterShift) % current.seats.length;
+        firstActor = findNextSeatIndex(
+          current.seats,
+          shiftFrom,
+          (s) => !s.folded && !s.sittingOut && !s.allIn && s.chips > 0,
+        );
+      } else {
+        firstActor = findNextSeatIndex(
+          current.seats,
+          current.dealerIndex,
+          (s) => !s.folded && !s.sittingOut && !s.allIn && s.chips > 0,
+        );
+      }
       return {
         ...current,
         currentTurnIndex: firstActor,
         turnDeadlineMs: Date.now() + TURN_TIMER_MS,
       };
+    }
+
+    if (step.type === "pass-cards") {
+      const activeSeats = getActiveSeats(current.seats);
+      if (activeSeats.length <= 1) {
+        nextIndex++;
+        continue;
+      }
+      const firstActor = findNextSeatIndex(
+        current.seats,
+        current.dealerIndex,
+        (s) => !s.folded && !s.sittingOut,
+      );
+      const passCount = step.passCount ?? 1;
+      const withPass: TableState = {
+        ...current,
+        currentTurnIndex: firstActor,
+        passCards: {
+          passCount,
+          selections: {},
+        },
+        pendingDrawSelection: [],
+        turnDeadlineMs: Date.now() + TURN_TIMER_MS,
+      };
+      return pushAnnouncement(
+        withPass,
+        `Pass phase: every player selects ${passCount} card${passCount > 1 ? "s" : ""} to pass right.`,
+        "polite",
+      );
     }
 
     if (step.type === "draw") {
@@ -739,18 +820,37 @@ export function advancePhase(state: TableState): TableState {
         nextIndex++;
         continue;
       }
-      return {
+      const deck = [...current.deck];
+      const openingRaw = deck.pop();
+      const openingCard: Card | undefined = openingRaw
+        ? { ...openingRaw, faceUp: true }
+        : undefined;
+      const openingEval = openingCard
+        ? evaluateBestHand([openingCard], variant.wildCards.ranks)
+        : null;
+
+      const withOpening: TableState = {
         ...current,
+        deck,
         currentTurnIndex: firstActor,
         flipToBeat: {
-          targetHand: null,
-          targetSeatIndex: null,
+          targetHand: openingEval,
+          targetSeatIndex: openingCard ? -2 : null,
+          openingCard,
           step: "flip",
           lastFlipperIndex: current.dealerIndex,
           actedThisCycle: [],
         },
         turnDeadlineMs: Date.now() + TURN_TIMER_MS,
       };
+      if (openingCard) {
+        return pushAnnouncement(
+          withOpening,
+          `Dealer flipped opening target card ${formatCardShort(openingCard)} — ${withOpening.seats[firstActor].name} must beat it!`,
+          "polite",
+        );
+      }
+      return withOpening;
     }
 
     if (step.type === "offer-up-card") {
@@ -1071,6 +1171,10 @@ export function applyBetAction(state: TableState, seatIndex: number, action: Bet
         next.hereYouGo.targetCards,
       );
     }
+    const endPhase = getCurrentPhase(next);
+    if (endPhase?.type === "bet" && endPhase.minHandToOpen && !next.openedThisRound) {
+      return resolveNoPairQualifier(next);
+    }
     return advancePhase(next);
   }
 
@@ -1114,6 +1218,10 @@ export function applyBetAction(state: TableState, seatIndex: number, action: Bet
         next.hereYouGo.targetCards,
       );
     }
+    const endPhase = getCurrentPhase(next);
+    if (endPhase?.type === "bet" && endPhase.minHandToOpen && !next.openedThisRound) {
+      return resolveNoPairQualifier(next);
+    }
     return advancePhase(next);
   }
 
@@ -1133,10 +1241,13 @@ export function applyDrawAction(
   discardCardIds: string[],
 ): TableState {
   if (state.stage !== "playing" || state.currentTurnIndex !== seatIndex) return state;
+  const phase = getCurrentPhase(state);
+  const maxDiscard = phase?.maxDiscard ?? 3;
+  const cappedIds = discardCardIds.slice(0, maxDiscard);
   const deck = [...state.deck];
   const seats = state.seats.map((s) => ({ ...s, cards: [...s.cards] }));
   const actor = seats[seatIndex];
-  const discardSet = new Set(discardCardIds);
+  const discardSet = new Set(cappedIds);
   const kept = actor.cards.filter((c) => !discardSet.has(c.id));
   const drawCount = actor.cards.length - kept.length;
   for (let i = 0; i < drawCount; i++) {
@@ -1166,6 +1277,107 @@ export function applyDrawAction(
     currentTurnIndex: nextActor,
     turnDeadlineMs: Date.now() + TURN_TIMER_MS,
   };
+}
+
+/**
+ * Pass 3-2-1 / Pass 1-2-3: player locks in `passCount` cards to pass simultaneously to the player on their right.
+ */
+export function applyPassCardsAction(
+  state: TableState,
+  seatIndex: number,
+  cardIds: string[],
+): TableState {
+  if (state.stage !== "playing" || state.currentTurnIndex !== seatIndex) return state;
+  const pc = state.passCards;
+  if (!pc) return state;
+  const actor = state.seats[seatIndex];
+  if (!actor || actor.folded || actor.sittingOut) return state;
+
+  const validIds = Array.from(new Set(cardIds)).filter((id) =>
+    actor.cards.some((c) => c.id === id),
+  );
+  if (validIds.length !== pc.passCount) return state;
+
+  const nextSelections: Record<string, string[]> = {
+    ...pc.selections,
+    [actor.id]: validIds,
+  };
+
+  const seats = state.seats.map((s) =>
+    s.seatIndex === seatIndex
+      ? { ...s, hasActedThisRound: true, lastAction: `Passing ${pc.passCount}` }
+      : { ...s },
+  );
+
+  const nextActor = findNextSeatIndex(
+    seats,
+    seatIndex,
+    (s) => !s.folded && !s.sittingOut && !nextSelections[s.id],
+  );
+
+  if (nextActor !== -1) {
+    return {
+      ...state,
+      seats,
+      passCards: {
+        ...pc,
+        selections: nextSelections,
+      },
+      pendingDrawSelection: [],
+      currentTurnIndex: nextActor,
+      turnDeadlineMs: Date.now() + TURN_TIMER_MS,
+    };
+  }
+
+  // Everyone has chosen — execute simultaneous pass to the right (next active seat in deal order)!
+  const n = seats.length;
+  const activeOrder: number[] = [];
+  for (let step = 1; step <= n; step++) {
+    const idx = (state.dealerIndex + step) % n;
+    if (!seats[idx].folded && !seats[idx].sittingOut) {
+      activeOrder.push(idx);
+    }
+  }
+
+  const outgoingByPos = new Map<number, Card[]>();
+  const keptBySeatIdx = new Map<number, Card[]>();
+
+  for (let pos = 0; pos < activeOrder.length; pos++) {
+    const sIdx = activeOrder[pos];
+    const seat = seats[sIdx];
+    const chosenSet = new Set(nextSelections[seat.id] ?? []);
+    const outgoing = seat.cards
+      .filter((c) => chosenSet.has(c.id))
+      .map((c) => ({ ...c, faceUp: false }));
+    const kept = seat.cards.filter((c) => !chosenSet.has(c.id));
+    outgoingByPos.set(pos, outgoing);
+    keptBySeatIdx.set(sIdx, kept);
+  }
+
+  const updatedSeats = seats.map((s) => ({ ...s, cards: [...s.cards] }));
+  for (let pos = 0; pos < activeOrder.length; pos++) {
+    const receiverIdx = activeOrder[(pos + 1) % activeOrder.length];
+    const incoming = outgoingByPos.get(pos) ?? [];
+    const kept = keptBySeatIdx.get(receiverIdx) ?? updatedSeats[receiverIdx].cards;
+    updatedSeats[receiverIdx] = {
+      ...updatedSeats[receiverIdx],
+      cards: [...kept, ...incoming],
+      lastAction: `Passed ${pc.passCount} right`,
+    };
+  }
+
+  const passedState = pushAnnouncement(
+    {
+      ...state,
+      seats: updatedSeats,
+      passCards: null,
+      pendingDrawSelection: [],
+    },
+    `Everyone passed ${pc.passCount} card${pc.passCount > 1 ? "s" : ""} to the player on their right!`,
+    "polite",
+  );
+
+  return advancePhase(passedState);
 }
 
 /**
@@ -1400,6 +1612,7 @@ function startFlipToBeatBetting(
     flipToBeat: {
       targetHand,
       targetSeatIndex,
+      openingCard: state.flipToBeat?.openingCard,
       step: "betting",
       lastFlipperIndex,
       betTriggerReason: reason,
@@ -1469,22 +1682,51 @@ function continueAfterFlip(
     );
   }
 
-  // Subsequent player ran out of cards without beating the leading hand -> bet reverts to highest hand!
+  // Subsequent player ran out of cards without beating the leading hand -> AUTO-FOLD!
   if (remainingDown === 0) {
-    const revertStarter = findHighestVisibleBettingSeat(state, ftb.targetSeatIndex);
+    const variant = getVariantById(state.variantId);
+    const seats = state.seats.map((s) =>
+      s.seatIndex === seatIndex
+        ? { ...s, folded: true, lastAction: "Auto-Fold (Couldn't Beat)" }
+        : { ...s },
+    );
+    const foldedState = pushAnnouncement(
+      {
+        ...state,
+        seats,
+        flipToBeat: {
+          ...ftb,
+          lastFlipperIndex: seatIndex,
+        },
+      },
+      `${actor.name} flipped all cards, could not beat the leading hand, and automatically folded!`,
+      "assertive",
+    );
+
+    const activeAfter = getActiveSeats(foldedState.seats);
+    if (activeAfter.length === 0 || (activeAfter.length <= 1 && !variant.ghostSeat?.enabled)) {
+      return resolveShowdown(foldedState);
+    }
+
+    // If they couldn't beat the dealer's opening card (-2), move straight to the next flipper
+    if (ftb.targetSeatIndex === -2) {
+      return advanceFlipToBeatAfterBetting(foldedState);
+    }
+
+    const revertStarter = findHighestVisibleBettingSeat(foldedState, ftb.targetSeatIndex);
     const leaderName =
       ftb.targetSeatIndex === -1
         ? "Ghost Seat (highest active player bets)"
-        : ftb.targetSeatIndex !== null && state.seats[ftb.targetSeatIndex]
-          ? state.seats[ftb.targetSeatIndex].name
+        : ftb.targetSeatIndex !== null && foldedState.seats[ftb.targetSeatIndex]
+          ? foldedState.seats[ftb.targetSeatIndex].name
           : "highest hand";
     return startFlipToBeatBetting(
-      state,
+      foldedState,
       seatIndex,
       revertStarter,
       ftb.targetHand,
       ftb.targetSeatIndex,
-      `${actor.name} could not beat the leading hand — bet reverts to ${leaderName}!`,
+      `Bet reverts to ${leaderName}!`,
     );
   }
 
@@ -1552,19 +1794,53 @@ function runGhostFlipTurn(state: TableState): TableState {
     );
   }
 
-  const revertStarter = findHighestVisibleBettingSeat(nextState, state.flipToBeat.targetSeatIndex);
-  const leaderName =
-    state.flipToBeat.targetSeatIndex !== null &&
-    state.flipToBeat.targetSeatIndex >= 0 &&
-    nextState.seats[state.flipToBeat.targetSeatIndex]
-      ? nextState.seats[state.flipToBeat.targetSeatIndex].name
-      : "highest hand";
+  // Ghost could not beat player A: auto-fold all other players (B, C, etc.) who have all cards turned up and cannot beat player A!
+  let afterGhostState = nextState;
+  const targetHand = state.flipToBeat.targetHand;
+  const targetIdx = state.flipToBeat.targetSeatIndex;
+  if (targetHand && targetIdx !== null && targetIdx >= 0) {
+    const autoFoldedNames: string[] = [];
+    const updatedSeats = nextState.seats.map((s) => {
+      if (s.seatIndex === targetIdx || s.folded || s.sittingOut) return s;
+      const allFaceUp = s.cards.length > 0 && s.cards.every((c) => c.faceUp);
+      if (!allFaceUp) return s;
+      const ev = evaluateBestHand(s.cards, variant.wildCards.ranks);
+      if (compareHands(ev, targetHand) <= 0) {
+        autoFoldedNames.push(s.name);
+        return { ...s, folded: true, lastAction: "Auto-Fold (Couldn't Beat)" };
+      }
+      return s;
+    });
+    if (autoFoldedNames.length > 0) {
+      afterGhostState = pushAnnouncement(
+        { ...nextState, seats: updatedSeats },
+        `${autoFoldedNames.join(", ")} had all cards face up, could not beat ${nextState.seats[targetIdx]?.name ?? "the leader"}, and automatically folded!`,
+        "assertive",
+      );
+    }
+  }
+
+  const activeAfterGhost = getActiveSeats(afterGhostState.seats);
+  const leaderSeat =
+    targetIdx !== null && targetIdx >= 0 ? afterGhostState.seats[targetIdx] : null;
+  if (activeAfterGhost.length <= 1) {
+    return resolveShowdown(
+      pushAnnouncement(
+        afterGhostState,
+        `Ghost Seat flipped ${flippedNow.join(", ")} and could not beat ${leaderSeat?.name ?? "the lead"}!`,
+        "polite",
+      ),
+    );
+  }
+
+  const revertStarter = findHighestVisibleBettingSeat(afterGhostState, targetIdx);
+  const leaderName = leaderSeat ? leaderSeat.name : "highest hand";
   return startFlipToBeatBetting(
-    nextState,
+    afterGhostState,
     -1,
     revertStarter,
-    state.flipToBeat.targetHand,
-    state.flipToBeat.targetSeatIndex,
+    targetHand,
+    targetIdx,
     `Ghost Seat flipped ${flippedNow.join(", ")} and could not beat the lead — bet reverts to ${leaderName}!`,
   );
 }
@@ -1721,27 +1997,39 @@ export function applyCardOfferAction(
     );
   }
 
-  // Declined: pass same card to next player needing an up-card
+  // Declined: pass same card to next player (preferring players who still need an up-card,
+  // or wrapping to the next active player so 2-player rooms always allow 2 declines before forcing)
   actor.lastAction = `Declined ${formatCardShort(offer.card)}`;
   const nextDeclines = offer.declines + 1;
-  const needingSeats = seats.filter(
-    (s) => !s.folded && !s.sittingOut && !offer.receivedThisRound.includes(s.id),
-  );
-  const nextNeedingIdx = findNextSeatIndex(
+  const activeSeats = getActiveSeats(seats);
+  const otherNeedingIdx = findNextSeatIndex(
     seats,
     seatIndex,
-    (s) => !s.folded && !s.sittingOut && !offer.receivedThisRound.includes(s.id),
+    (s) =>
+      s.seatIndex !== seatIndex &&
+      !s.folded &&
+      !s.sittingOut &&
+      !offer.receivedThisRound.includes(s.id),
   );
+  const nextOfferIdx =
+    otherNeedingIdx !== -1
+      ? otherNeedingIdx
+      : findNextSeatIndex(
+          seats,
+          seatIndex,
+          (s) => s.seatIndex !== seatIndex && !s.folded && !s.sittingOut,
+        );
+  const resolvedNextIdx = nextOfferIdx !== -1 ? nextOfferIdx : seatIndex;
 
-  const mustTake = nextDeclines >= offer.maxDeclines || needingSeats.length <= 1;
+  const mustTake = nextDeclines >= offer.maxDeclines || activeSeats.length <= 1;
 
   let next: TableState = {
     ...state,
     seats,
-    currentTurnIndex: nextNeedingIdx,
+    currentTurnIndex: resolvedNextIdx,
     cardOffer: {
       ...offer,
-      offeredToSeatIndex: nextNeedingIdx,
+      offeredToSeatIndex: resolvedNextIdx,
       declines: nextDeclines,
       mustTake,
       step: "offer",
@@ -1751,7 +2039,7 @@ export function applyCardOfferAction(
 
   next = pushAnnouncement(
     next,
-    `${actor.name} declined ${formatCardShort(offer.card)} (${nextDeclines}/${offer.maxDeclines} declines). Passed to ${seats[nextNeedingIdx].name}${mustTake ? " — must take!" : "."}`,
+    `${actor.name} declined ${formatCardShort(offer.card)} (${nextDeclines}/${offer.maxDeclines} declines). Passed to ${seats[resolvedNextIdx].name}${mustTake ? " — must take!" : "."}`,
     mustTake ? "assertive" : "polite",
   );
 
@@ -1889,7 +2177,7 @@ function continueCardOfferAfterBet(state: TableState, fromSeatIndex: number): Ta
     return advancePhase({ ...state, cardOffer: null });
   }
   const offeredCard: Card = { ...nextCard, faceUp: true };
-  const mustTake = needingSeats.length <= 1;
+  const mustTake = active.length <= 1;
 
   const next: TableState = {
     ...state,
@@ -2320,6 +2608,16 @@ export function handleTurnTimeout(state: TableState): TableState {
     );
     return applyDrawAction(ann, idx, []);
   }
+  if (phase.type === "pass-cards" && state.passCards) {
+    const count = state.passCards.passCount;
+    const autoIds = actor.cards.slice(0, count).map((c) => c.id);
+    const ann = pushAnnouncement(
+      state,
+      `Turn timer expired for ${actor.name} — auto-passed ${count} card${count > 1 ? "s" : ""} right.`,
+      "assertive",
+    );
+    return applyPassCardsAction(ann, idx, autoIds);
+  }
   if (phase.type === "choose-flip") {
     const down = actor.cards.find((c) => !c.faceUp);
     const ann = pushAnnouncement(
@@ -2448,6 +2746,50 @@ export function handleTurnTimeout(state: TableState): TableState {
  * Resolves showdown across all variants: standard high, wild cards, lowest-spade-in-hole split,
  * Trips-to-Win pot carryover, Cross Game lines, side pots, and Ghost Seat reveal/carryover/sit-out.
  */
+function resolveNoPairQualifier(state: TableState): TableState {
+  const variant = getVariantById(state.variantId);
+  const seats = state.seats.map((s) => ({
+    ...s,
+    cards: s.cards.map((c) => ({ ...c, faceUp: true, noPeek: false })),
+    satOutByGhost: false,
+  }));
+  const active = getActiveSeats(seats);
+  const seatSummaries: ShowdownSeatSummary[] = active.map((s) => ({
+    seatId: s.id,
+    seatName: s.name,
+    evaluated: evaluateBestHand(s.cards, variant.wildCards.ranks),
+    lowestHoleSpade: null,
+    wonAmount: 0,
+    winReason: [],
+  }));
+  const explanations = [
+    `No player opened with a Pair. The entire $${state.pot} pot carries over — same dealer stays and everyone re-antes!`,
+  ];
+  return pushAnnouncement(
+    {
+      ...state,
+      stage: "showdown",
+      seats,
+      carriedOverPot: state.pot,
+      turnDeadlineMs: null,
+      showdown: {
+        headline: `No Pair Qualifier — $${state.pot} Carries Over`,
+        explanations,
+        potCarriedOver: state.pot,
+        ghostWon: false,
+        noQualifierType: "pair",
+        satOutNextHandNames: [],
+        seatSummaries,
+        humanOutcome: "carryover",
+        failureInsight:
+          "Nobody opened with One Pair—the pot carries over with the same dealer and a fresh re-ante.",
+      },
+    },
+    `No Pair Qualifier — $${state.pot} carries over with the same dealer.`,
+    "assertive",
+  );
+}
+
 export function resolveShowdown(state: TableState): TableState {
   const variant = getVariantById(state.variantId);
   const seats = state.seats.map((s) => ({ ...s, cards: s.cards.map((c) => ({ ...c })) }));
@@ -2653,6 +2995,7 @@ export function resolveShowdown(state: TableState): TableState {
             explanations,
             potCarriedOver: state.pot,
             ghostWon: false,
+            noQualifierType: "trips",
             satOutNextHandNames: [],
             seatSummaries,
             humanOutcome: "carryover",
@@ -2864,19 +3207,23 @@ export function resolveShowdown(state: TableState): TableState {
  * Prepares the next hand: rotates dealer (unless Ghost Seat carryover restarts the same variant!).
  */
 export function startNextHand(state: TableState): TableState {
-  const ghostRestart = Boolean(state.showdown?.ghostWon && state.carriedOverPot > 0);
+  const sameDealerCarryover =
+    state.carriedOverPot > 0 &&
+    (Boolean(state.showdown?.ghostWon) ||
+      state.variantId === "five-card-draw-pair-trips" ||
+      state.variantId === "nighttime-baseball-extended");
   const nextHandNumber = state.handNumber + 1;
 
   // If human ran out of chips and no carryover, allow instant rebuy in solo mode
   const seats = state.seats.map((s) => {
-    if (s.isHuman && s.chips <= 0 && !ghostRestart) {
+    if (s.isHuman && s.chips <= 0 && !sameDealerCarryover) {
       return { ...s, chips: STARTING_STACK, sittingOut: false, satOutByGhost: false };
     }
     return s;
   });
 
-  if (ghostRestart) {
-    // Restart Nighttime Baseball Extended directly with carried-over pot & folded sit-outs
+  if (sameDealerCarryover) {
+    // Restart same game with the SAME dealer, carried-over pot, and everyone re-anting!
     const restarted: TableState = {
       ...state,
       handNumber: nextHandNumber,
@@ -2886,7 +3233,7 @@ export function startNextHand(state: TableState): TableState {
     };
     return pushAnnouncement(
       restarted,
-      `Restarting ${getVariantById(state.variantId).name} with $${state.carriedOverPot} carried-over pot!`,
+      `Restarting ${getVariantById(state.variantId).name} (same dealer) with $${state.carriedOverPot} carried-over pot — everyone re-antes!`,
       "assertive",
     );
   }
@@ -3074,6 +3421,7 @@ export function runCpuStep(state: TableState): TableState {
   }
 
   if (phase.type === "draw") {
+    const maxDiscard = phase.maxDiscard ?? 3;
     const ev = evaluateBestHand(seat.cards, variant.wildCards.ranks);
     if (ev.category >= 4) {
       return applyDrawAction(state, idx, []);
@@ -3084,9 +3432,26 @@ export function runCpuStep(state: TableState): TableState {
     }
     const discards = seat.cards
       .filter((c) => (rankCounts.get(c.rank) ?? 0) === 1 && c.rank < 12)
-      .slice(0, 3)
+      .slice(0, maxDiscard)
       .map((c) => c.id);
     return applyDrawAction(state, idx, discards);
+  }
+
+  if (phase.type === "pass-cards" && state.passCards) {
+    const count = state.passCards.passCount;
+    const rankCounts = new Map<number, number>();
+    for (const c of seat.cards) {
+      rankCounts.set(c.rank, (rankCounts.get(c.rank) ?? 0) + 1);
+    }
+    // Sort weakest cards first (unpaired low cards first, then paired lower ranks)
+    const sortedWeakest = [...seat.cards].sort((a, b) => {
+      const ca = rankCounts.get(a.rank) ?? 1;
+      const cb = rankCounts.get(b.rank) ?? 1;
+      if (ca !== cb) return ca - cb;
+      return a.rank - b.rank;
+    });
+    const toPass = sortedWeakest.slice(0, count).map((c) => c.id);
+    return applyPassCardsAction(state, idx, toPass);
   }
 
   if (phase.type === "purchase-market" && state.purchaseMarket) {

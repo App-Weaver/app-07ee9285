@@ -418,6 +418,9 @@ export function PrivateRoomPanel({
         onDraw={(discardCardIds) =>
           void sendRoomAction(roomCode, { action: "draw", discardCardIds })
         }
+        onPassCards={(cardIds) =>
+          void sendRoomAction(roomCode, { action: "pass-cards", cardIds })
+        }
         onChooseFlip={(cardId) =>
           void sendRoomAction(roomCode, { action: "choose-flip", cardId })
         }

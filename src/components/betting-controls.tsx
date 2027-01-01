@@ -19,6 +19,7 @@ interface BettingControlsProps {
   selectedDrawIds: string[];
   onBet: (action: BetAction) => void;
   onDraw: () => void;
+  onPassCards?: () => void;
   onFlipToBeat: () => void;
   onPaidExtra: (accept: boolean) => void;
   onCardOffer: (decision: "take" | "decline") => void;
@@ -41,6 +42,7 @@ export function BettingControls({
   selectedDrawIds,
   onBet,
   onDraw,
+  onPassCards,
   onFlipToBeat,
   onPaidExtra,
   onCardOffer,
@@ -514,8 +516,9 @@ export function BettingControls({
     );
   }
 
-  // 5. Five Card Draw: Discard & Draw
+  // 5. Five Card Draw: Discard & Draw (Max 3)
   if (phase.type === "draw") {
+    const maxDiscard = phase.maxDiscard ?? 3;
     return (
       <div
         role="region"
@@ -523,7 +526,8 @@ export function BettingControls({
         className="flex flex-col gap-2 rounded-2xl border-2 border-amber-400 bg-slate-950/95 p-3.5 shadow-xl"
       >
         <p className="text-center text-xs font-semibold text-emerald-100">
-          Tap cards in your hand above to discard ({selectedDrawIds.length} selected).
+          Tap up to {maxDiscard} cards in your hand above to discard ({selectedDrawIds.length}/
+          {maxDiscard} selected).
         </p>
         <button
           type="button"
@@ -533,6 +537,38 @@ export function BettingControls({
           {selectedDrawIds.length === 0
             ? "Stand Pat (Keep All 5)"
             : `Discard & Draw ${selectedDrawIds.length} Card${selectedDrawIds.length > 1 ? "s" : ""}`}
+        </button>
+      </div>
+    );
+  }
+
+  // 5a. Pass 3-2-1 / Pass 1-2-3: Pass Cards to the Right
+  if (phase.type === "pass-cards" && state.passCards && onPassCards) {
+    const passCount = state.passCards.passCount;
+    const ready = selectedDrawIds.length === passCount;
+    return (
+      <div
+        role="region"
+        aria-label={`Pass ${passCount} cards right`}
+        className="flex flex-col gap-2 rounded-2xl border-2 border-amber-400 bg-slate-950/95 p-3.5 shadow-xl"
+      >
+        <p className="text-center text-xs font-semibold text-emerald-100">
+          Tap {passCount} card{passCount > 1 ? "s" : ""} in your hand above to pass to the player
+          on your right ({selectedDrawIds.length}/{passCount} selected).
+        </p>
+        <button
+          type="button"
+          disabled={!ready}
+          onClick={onPassCards}
+          className={`min-h-[48px] w-full rounded-xl px-4 py-2.5 text-sm font-extrabold transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+            ready
+              ? "bg-amber-400 text-slate-950 hover:bg-amber-300 active:scale-[0.98]"
+              : "cursor-not-allowed bg-slate-800 text-slate-400"
+          }`}
+        >
+          {ready
+            ? `Pass ${passCount} Card${passCount > 1 ? "s" : ""} Right`
+            : `Select ${passCount - selectedDrawIds.length} More Card${passCount - selectedDrawIds.length > 1 ? "s" : ""}`}
         </button>
       </div>
     );

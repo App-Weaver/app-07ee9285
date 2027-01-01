@@ -34,6 +34,7 @@ interface PokerTableProps {
   onCollectAntes: () => void;
   onBet: (action: BetAction) => void;
   onDraw: (discardCardIds: string[]) => void;
+  onPassCards?: (cardIds: string[]) => void;
   onChooseFlip: (cardId: string) => void;
   onFlipToBeat: (cardId?: string) => void;
   onPaidExtra: (accept: boolean) => void;
@@ -67,6 +68,7 @@ export function PokerTable({
   onCollectAntes,
   onBet,
   onDraw,
+  onPassCards,
   onChooseFlip,
   onFlipToBeat,
   onPaidExtra,
@@ -153,18 +155,29 @@ export function PokerTable({
   const milestone = useMemo(() => getClosestMilestone(meta), [meta]);
 
   const toggleDrawCard = (cardId: string) => {
+    const maxSelect =
+      phase?.type === "pass-cards"
+        ? (state.passCards?.passCount ?? 1)
+        : (phase?.maxDiscard ?? 3);
     setDrawState((prev) => {
       const current = prev.key === phaseKey ? prev.ids : [];
-      const nextIds = current.includes(cardId)
-        ? current.filter((id) => id !== cardId)
-        : [...current, cardId];
-      return { key: phaseKey, ids: nextIds };
+      if (current.includes(cardId)) {
+        return { key: phaseKey, ids: current.filter((id) => id !== cardId) };
+      }
+      if (current.length >= maxSelect) {
+        return { key: phaseKey, ids: current };
+      }
+      return { key: phaseKey, ids: [...current, cardId] };
     });
   };
+
+  const getDealOrder = (seatIndex: number) =>
+    ((seatIndex - state.dealerIndex - 1 + state.seats.length) % state.seats.length) + 1;
 
   const renderOpponentSeat = (seat: SeatState) => {
     const isTurn = state.stage === "playing" && state.currentTurnIndex === seat.seatIndex;
     const isDealer = state.dealerIndex === seat.seatIndex;
+    const dealOrder = getDealOrder(seat.seatIndex);
 
     const statusBadge = seat.satOutByGhost
       ? "SIT OUT (GHOST)"
@@ -192,6 +205,13 @@ export function PokerTable({
       >
         <div className="flex items-center justify-between gap-1">
           <div className="flex min-w-0 items-center gap-1">
+            <span
+              aria-label={`Dealt #${dealOrder}`}
+              title={`Dealt #${dealOrder}`}
+              className="shrink-0 rounded bg-slate-800 px-1 py-0.5 font-mono text-[9px] font-black text-emerald-300"
+            >
+              #{dealOrder}
+            </span>
             <span className="truncate font-extrabold text-white">{seat.name}</span>
             {isDealer && (
               <span
@@ -508,6 +528,31 @@ export function PokerTable({
               </div>
             )}
 
+            {/* Nighttime Baseball / Extended: Dealer's Separate Opening Target Card */}
+            {state.flipToBeat?.openingCard && state.stage === "playing" && (
+              <div
+                aria-label="Dealer opening target card"
+                className="flex items-center gap-3 rounded-2xl border border-amber-400/50 bg-slate-950/85 px-4 py-2.5"
+              >
+                <PlayingCard
+                  card={state.flipToBeat.openingCard}
+                  canSeeFaceDown={true}
+                  size="sm"
+                  badgeText="TARGET"
+                />
+                <div className="flex flex-col text-left">
+                  <span className="text-[10px] font-extrabold tracking-wider text-amber-300 uppercase">
+                    Dealer Opening Card
+                  </span>
+                  <span className="text-xs font-bold text-white">
+                    {state.flipToBeat.targetSeatIndex === -2
+                      ? `Player #1 must beat ${formatCardShort(state.flipToBeat.openingCard)}`
+                      : `Opened at ${formatCardShort(state.flipToBeat.openingCard)}`}
+                  </span>
+                </div>
+              </div>
+            )}
+
             {/* Sliding Card Market (The Purchase Game & The Purchase Game Extended) */}
             {state.purchaseMarket && state.stage === "playing" && (
               <div
@@ -729,10 +774,17 @@ export function PokerTable({
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
+                  <span
+                    aria-label={`Dealt #${getDealOrder(human.seatIndex)}`}
+                    title={`Dealt #${getDealOrder(human.seatIndex)}`}
+                    className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-black text-emerald-300"
+                  >
+                    #{getDealOrder(human.seatIndex)}
+                  </span>
                   <span className="text-sm font-black text-white">{human.name} (YOU)</span>
                   {isHumanDealer && (
                     <span className="rounded bg-amber-400 px-1.5 py-0.5 text-[10px] font-black text-slate-950">
-                      DEALER
+                      D
                     </span>
                   )}
                   {state.stage === "playing" && state.currentTurnIndex === humanSeatIndex && (
@@ -771,6 +823,10 @@ export function PokerTable({
                     state.stage === "playing" &&
                     state.currentTurnIndex === humanSeatIndex &&
                     phase?.type === "draw";
+                  const isPassSelectable =
+                    state.stage === "playing" &&
+                    state.currentTurnIndex === humanSeatIndex &&
+                    phase?.type === "pass-cards";
                   const isRollSelectable =
                     state.stage === "playing" &&
                     state.currentTurnIndex === humanSeatIndex &&
@@ -784,7 +840,8 @@ export function PokerTable({
                     !card.faceUp &&
                     !state.paidExtraPrompt;
 
-                  const selectable = isDrawSelectable || isRollSelectable || isFlipSelectable;
+                  const selectable =
+                    isDrawSelectable || isPassSelectable || isRollSelectable || isFlipSelectable;
 
                   return (
                     <PlayingCard
@@ -794,10 +851,13 @@ export function PokerTable({
                       wildRanks={variant.wildCards.ranks}
                       size="md"
                       badgeText={card.faceUp ? "UP" : undefined}
-                      selected={isDrawSelectable && selectedDrawIds.includes(card.id)}
+                      selected={
+                        (isDrawSelectable || isPassSelectable) &&
+                        selectedDrawIds.includes(card.id)
+                      }
                       selectable={selectable}
                       onClick={() => {
-                        if (isDrawSelectable) toggleDrawCard(card.id);
+                        if (isDrawSelectable || isPassSelectable) toggleDrawCard(card.id);
                         else if (isRollSelectable) onChooseFlip(card.id);
                         else if (isFlipSelectable) onFlipToBeat(card.id);
                       }}
@@ -814,6 +874,7 @@ export function PokerTable({
                   selectedDrawIds={selectedDrawIds}
                   onBet={onBet}
                   onDraw={() => onDraw(selectedDrawIds)}
+                  onPassCards={onPassCards ? () => onPassCards(selectedDrawIds) : undefined}
                   onFlipToBeat={() => onFlipToBeat()}
                   onPaidExtra={onPaidExtra}
                   onCardOffer={onCardOffer}

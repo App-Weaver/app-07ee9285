@@ -35,6 +35,7 @@ import {
   applyCrossLineChoice,
   applyDealerCrossFlip,
   applyDrawAction,
+  applyPassCardsAction,
   applyFlipToBeatAction,
   applyHereYouGoDecision,
   applyHereYouGoRecipientBet,
@@ -403,6 +404,11 @@ export function HouseRulesPokerApp({
     setActiveTable((prev) => applyDrawAction(prev, 0, discardIds));
   };
 
+  const handlePassCards = (cardIds: string[]) => {
+    playCardFlip(cardIds.length);
+    setActiveTable((prev) => applyPassCardsAction(prev, 0, cardIds));
+  };
+
   const handleChooseFlip = (cardId: string) => {
     playCardFlip(2);
     setActiveTable((prev) => applyChooseFlipAction(prev, 0, cardId));
@@ -752,6 +758,7 @@ export function HouseRulesPokerApp({
               onCollectAntes={handleCollectAntes}
               onBet={handleBet}
               onDraw={handleDraw}
+              onPassCards={handlePassCards}
               onChooseFlip={handleChooseFlip}
               onFlipToBeat={handleFlipToBeat}
               onPaidExtra={handlePaidExtra}

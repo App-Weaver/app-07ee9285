@@ -10,6 +10,7 @@ import {
   applyCrossLineChoice,
   applyDealerCrossFlip,
   applyDrawAction,
+  applyPassCardsAction,
   applyFlipToBeatAction,
   applyHereYouGoDecision,
   applyHereYouGoRecipientBet,
@@ -77,6 +78,15 @@ function maskStateForPlayer(state: TableState, viewerKey: string | null): TableS
               : state.hereYouGo.drawnCard
                 ? maskCard(state.hereYouGo.drawnCard, 99)
                 : null,
+        }
+      : null,
+    passCards: state.passCards
+      ? {
+          ...state.passCards,
+          selections:
+            viewerKey !== null && state.passCards.selections[viewerKey]
+              ? { [viewerKey]: state.passCards.selections[viewerKey] }
+              : {},
         }
       : null,
     seats: state.seats.map((seat) => {
@@ -328,6 +338,12 @@ export async function POST(
       ? body.discardCardIds.filter((x): x is string => typeof x === "string")
       : [];
     state = applyDrawAction(state, seatIndex, discards);
+  } else if (body.action === "pass-cards") {
+    if (seatIndex === -1) return NextResponse.json({ error: "Not seated." }, { status: 403 });
+    const cardIds = Array.isArray(body.cardIds)
+      ? body.cardIds.filter((x): x is string => typeof x === "string")
+      : [];
+    state = applyPassCardsAction(state, seatIndex, cardIds);
   } else if (body.action === "choose-flip") {
     if (seatIndex === -1) return NextResponse.json({ error: "Not seated." }, { status: 403 });
     const cardId = typeof body.cardId === "string" ? body.cardId : "";

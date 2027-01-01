@@ -269,7 +269,7 @@ export function LeaderboardPanel({
                   </td>
                   <td className="px-3 py-2.5 text-right text-slate-300">{entry.handsWon}</td>
                   <td className="px-3 py-2.5 text-right text-slate-300">
-                    {entry.variantsMastered}/12
+                    {entry.variantsMastered}/15
                   </td>
                 </tr>
               ))}

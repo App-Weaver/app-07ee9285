@@ -306,6 +306,29 @@ export function PrivateRoomPanel({
         onCardOffer={(decision) =>
           void sendRoomAction(roomCode, { action: "card-offer", decision })
         }
+        onPurchaseCard={(slotId) =>
+          void sendRoomAction(roomCode, { action: "purchase-card", slotId })
+        }
+        onHereYouGoDecision={(decision) =>
+          void sendRoomAction(
+            roomCode,
+            decision.type === "keep"
+              ? { action: "here-you-go-decision", decision: "keep" }
+              : {
+                  action: "here-you-go-decision",
+                  decision: "give",
+                  targetSeatIndex: decision.targetSeatIndex,
+                },
+          )
+        }
+        onHereYouGoBet={(action) =>
+          void sendRoomAction(
+            roomCode,
+            action.type === "bet"
+              ? { action: "here-you-go-bet", betChoice: "bet", amount: action.amount }
+              : { action: "here-you-go-bet", betChoice: action.type },
+          )
+        }
         onCrossLineChoice={(line) =>
           void sendRoomAction(roomCode, { action: "choose-line", line })
         }

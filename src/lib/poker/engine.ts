@@ -13,6 +13,7 @@ import type {
   CpuDifficulty,
   CrossPosition,
   EvaluatedHand,
+  PurchaseMarketSlot,
   SeatState,
   ShowdownSeatSummary,
   SidePot,
@@ -90,16 +91,18 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-export function createShuffledDeck(seed?: string): Card[] {
+export function createShuffledDeck(seed?: string, decks = 1): Card[] {
   const cards: Card[] = [];
-  for (const suit of SUITS) {
-    for (const rank of RANKS) {
-      cards.push({
-        id: `${rank}-${suit}`,
-        rank,
-        suit,
-        faceUp: false,
-      });
+  for (let d = 0; d < decks; d++) {
+    for (const suit of SUITS) {
+      for (const rank of RANKS) {
+        cards.push({
+          id: d === 0 ? `${rank}-${suit}` : `${rank}-${suit}-d${d}`,
+          rank,
+          suit,
+          faceUp: false,
+        });
+      }
     }
   }
   const rng = seed ? mulberry32(hashSeed(seed)) : Math.random;
@@ -177,6 +180,8 @@ export function createSoloTable(
     cardOffer: null,
     paidExtraPrompt: null,
     flipToBeat: null,
+    purchaseMarket: null,
+    hereYouGo: null,
     pendingDrawSelection: [],
     turnDeadlineMs: null,
     showdown: null,
@@ -288,7 +293,10 @@ export function collectAntesAndDeal(state: TableState): TableState {
   }
   const variant = getVariantById(state.variantId);
   const seed = state.dailySeed ? `${state.dailySeed}-hand-${state.handNumber}` : undefined;
-  const deck = createShuffledDeck(seed);
+  const activeCountEstimate = state.seats.filter((s) => !s.satOutByGhost).length;
+  const neededCards = activeCountEstimate * Math.max(7, variant.privateCards.maxPrivate) + 6;
+  const deckCount = Math.max(variant.deck.decks, neededCards > 52 ? 2 : 1);
+  const deck = createShuffledDeck(seed, deckCount);
 
   let pot = state.carriedOverPot;
   const seats: SeatState[] = state.seats.map((seat) => {
@@ -392,6 +400,8 @@ export function collectAntesAndDeal(state: TableState): TableState {
     cardOffer: null,
     paidExtraPrompt: null,
     flipToBeat: null,
+    purchaseMarket: null,
+    hereYouGo: null,
     pendingDrawSelection: [],
     turnDeadlineMs: Date.now() + TURN_TIMER_MS,
     showdown: null,
@@ -491,6 +501,8 @@ export function advancePhase(state: TableState): TableState {
     cardOffer: null,
     paidExtraPrompt: null,
     flipToBeat: null,
+    purchaseMarket: null,
+    hereYouGo: null,
     pendingDrawSelection: [],
     seats: state.seats.map((s) => ({
       ...s,
@@ -661,6 +673,59 @@ export function advancePhase(state: TableState): TableState {
         `Dealer offers ${formatCardShort(offeredCard)} to ${current.seats[firstNeeding].name}.`,
         "polite",
       );
+    }
+
+    if (step.type === "purchase-market" && variant.purchaseMarket) {
+      const deck = [...current.deck];
+      const slots: PurchaseMarketSlot[] = [];
+      for (const price of variant.purchaseMarket.faceUpPrices) {
+        const card = deck.pop();
+        if (card) {
+          slots.push({
+            id: `slot-${price}`,
+            price,
+            faceUp: true,
+            card: { ...card, faceUp: true },
+          });
+        }
+      }
+      const downCard = deck.pop();
+      if (downCard) {
+        slots.push({
+          id: `slot-${variant.purchaseMarket.faceDownPrice}`,
+          price: variant.purchaseMarket.faceDownPrice,
+          faceUp: false,
+          card: { ...downCard, faceUp: false },
+        });
+      }
+      const targetCards = variant.purchaseMarket.targetCards;
+      const firstBuyer = findNextSeatIndex(
+        current.seats,
+        current.dealerIndex,
+        (s) => !s.folded && !s.sittingOut && s.cards.length < targetCards,
+      );
+      if (firstBuyer === -1 || slots.length === 0) {
+        nextIndex++;
+        continue;
+      }
+      const marketSummary = slots
+        .map((sl) => (sl.faceUp ? `$${sl.price} (${formatCardShort(sl.card)})` : `$${sl.price} (Face Down)`))
+        .join(", ");
+      return pushAnnouncement(
+        {
+          ...current,
+          deck,
+          currentTurnIndex: firstBuyer,
+          purchaseMarket: { slots, targetCards },
+          turnDeadlineMs: Date.now() + TURN_TIMER_MS,
+        },
+        `Card Market open: ${marketSummary}. ${current.seats[firstBuyer].name} buys first.`,
+        "polite",
+      );
+    }
+
+    if (step.type === "here-you-go" && variant.hereYouGo) {
+      return setupNextHereYouGoPick(current, current.dealerIndex, variant.hereYouGo.targetCards);
     }
 
     if (step.type === "choose-line") {
@@ -853,6 +918,19 @@ export function applyBetAction(state: TableState, seatIndex: number, action: Bet
   );
 
   if (remainingToAct.length === 0) {
+    if (next.hereYouGo?.step === "mini-betting") {
+      return setupNextHereYouGoPick(
+        {
+          ...next,
+          currentBet: 0,
+          minRaise: next.ante * 2,
+          openedThisRound: false,
+          seats: next.seats.map((s) => ({ ...s, currentBet: 0, hasActedThisRound: false })),
+        },
+        next.hereYouGo.pickerSeatIndex,
+        next.hereYouGo.targetCards,
+      );
+    }
     return advancePhase(next);
   }
 
@@ -868,6 +946,19 @@ export function applyBetAction(state: TableState, seatIndex: number, action: Bet
   );
 
   if (nextActor === -1) {
+    if (next.hereYouGo?.step === "mini-betting") {
+      return setupNextHereYouGoPick(
+        {
+          ...next,
+          currentBet: 0,
+          minRaise: next.ante * 2,
+          openedThisRound: false,
+          seats: next.seats.map((s) => ({ ...s, currentBet: 0, hasActedThisRound: false })),
+        },
+        next.hereYouGo.pickerSeatIndex,
+        next.hereYouGo.targetCards,
+      );
+    }
     return advancePhase(next);
   }
 
@@ -1262,6 +1353,315 @@ export function applyCrossLineChoice(
 }
 
 /**
+ * The Purchase Game & The Purchase Game Extended:
+ * Buy a card from the sliding market ($5 / $10 [/$15] face-up, or $25 face-down).
+ * Face-up purchases stay face up; $25 face-down purchases stay hidden from opponents.
+ * When a face-up slot is bought, higher face-up slots slide down and a new card flips into the top face-up slot.
+ */
+export function applyPurchaseCardAction(
+  state: TableState,
+  seatIndex: number,
+  slotId: string,
+): TableState {
+  if (state.stage !== "playing" || state.currentTurnIndex !== seatIndex || !state.purchaseMarket) {
+    return state;
+  }
+  const market = state.purchaseMarket;
+  const slotIdx = market.slots.findIndex((sl) => sl.id === slotId);
+  if (slotIdx === -1) return state;
+
+  const deck = [...state.deck];
+  const seats = state.seats.map((s) => ({ ...s, cards: [...s.cards] }));
+  const actor = seats[seatIndex];
+  if (!actor || actor.folded || actor.sittingOut || actor.cards.length >= market.targetCards) {
+    return state;
+  }
+
+  const chosenSlot = market.slots[slotIdx];
+  const paid = Math.min(actor.chips, chosenSlot.price);
+  actor.chips -= paid;
+  actor.totalContribution += paid;
+  if (actor.chips === 0) actor.allIn = true;
+
+  const purchasedCard: Card = { ...chosenSlot.card, faceUp: chosenSlot.faceUp };
+  actor.cards.push(purchasedCard);
+  actor.lastAction = chosenSlot.faceUp
+    ? `Bought ${formatCardShort(purchasedCard)} ($${paid})`
+    : `Bought blind card ($${paid})`;
+
+  // Slide face-up market slots or refill face-down slot
+  const nextSlots: PurchaseMarketSlot[] = market.slots.map((sl) => ({ ...sl }));
+  if (chosenSlot.faceUp) {
+    const faceUpIndices = nextSlots
+      .map((sl, i) => (sl.faceUp ? i : -1))
+      .filter((i) => i >= 0);
+    const posInFaceUp = faceUpIndices.indexOf(slotIdx);
+    for (let k = posInFaceUp; k < faceUpIndices.length - 1; k++) {
+      const targetIdx = faceUpIndices[k];
+      const sourceIdx = faceUpIndices[k + 1];
+      nextSlots[targetIdx] = {
+        ...nextSlots[targetIdx],
+        card: { ...nextSlots[sourceIdx].card, faceUp: true },
+      };
+    }
+    const topFaceUpIdx = faceUpIndices[faceUpIndices.length - 1];
+    const fresh = deck.pop();
+    if (fresh) {
+      nextSlots[topFaceUpIdx] = {
+        ...nextSlots[topFaceUpIdx],
+        card: { ...fresh, faceUp: true },
+      };
+    }
+  } else {
+    const fresh = deck.pop();
+    if (fresh) {
+      nextSlots[slotIdx] = {
+        ...nextSlots[slotIdx],
+        card: { ...fresh, faceUp: false },
+      };
+    }
+  }
+
+  const newPot = state.pot + paid;
+  const computedPots = computeSidePots(seats, newPot);
+
+  let next: TableState = {
+    ...state,
+    deck,
+    seats,
+    pot: newPot,
+    sidePots: computedPots,
+    purchaseMarket: { ...market, slots: nextSlots },
+  };
+
+  next = pushAnnouncement(
+    next,
+    chosenSlot.faceUp
+      ? `${actor.name} bought ${formatCardShort(purchasedCard)} face up for $${paid} (${actor.cards.length}/${market.targetCards}).`
+      : `${actor.name} bought the $${paid} face-down card (${actor.cards.length}/${market.targetCards}).`,
+    "polite",
+  );
+
+  const nextBuyer = findNextSeatIndex(
+    seats,
+    seatIndex,
+    (s) => !s.folded && !s.sittingOut && s.cards.length < market.targetCards,
+  );
+  if (nextBuyer === -1) {
+    next = pushAnnouncement(
+      next,
+      `All players now hold ${market.targetCards} cards — moving to Final Betting!`,
+      "assertive",
+    );
+    return advancePhase(next);
+  }
+
+  return {
+    ...next,
+    currentTurnIndex: nextBuyer,
+    turnDeadlineMs: Date.now() + TURN_TIMER_MS,
+  };
+}
+
+/**
+ * Internal helper: prepares the next private card pick in Here You Go!
+ * When all active players have reached targetCards (7), advances to Final Betting.
+ */
+function setupNextHereYouGoPick(
+  state: TableState,
+  fromSeatIndex: number,
+  targetCards: number,
+): TableState {
+  const active = getActiveSeats(state.seats);
+  const needingCards = active.filter((s) => s.cards.length < targetCards);
+  if (needingCards.length === 0) {
+    const cleared: TableState = { ...state, hereYouGo: null };
+    return advancePhase(
+      pushAnnouncement(
+        cleared,
+        `Everyone now has ${targetCards} cards — Final Betting begins!`,
+        "assertive",
+      ),
+    );
+  }
+
+  const pickerIndex = findNextSeatIndex(
+    state.seats,
+    fromSeatIndex,
+    (s) => !s.folded && !s.sittingOut,
+  );
+  if (pickerIndex === -1) {
+    return advancePhase({ ...state, hereYouGo: null });
+  }
+
+  const deck = [...state.deck];
+  const drawn = deck.pop();
+  if (!drawn) {
+    return advancePhase({ ...state, hereYouGo: null });
+  }
+
+  const picker = state.seats[pickerIndex];
+  const otherNeeding = active.filter(
+    (s) => s.seatIndex !== pickerIndex && s.cards.length < targetCards,
+  );
+  const mustGive = picker.cards.length >= targetCards;
+  const mustKeep = !mustGive && otherNeeding.length === 0;
+
+  return pushAnnouncement(
+    {
+      ...state,
+      deck,
+      currentTurnIndex: pickerIndex,
+      hereYouGo: {
+        pickerSeatIndex: pickerIndex,
+        drawnCard: { ...drawn, faceUp: false },
+        step: "choose",
+        recipientSeatIndex: null,
+        mustKeep,
+        mustGive,
+        targetCards,
+      },
+      turnDeadlineMs: Date.now() + TURN_TIMER_MS,
+    },
+    mustGive
+      ? `${picker.name} already has ${targetCards} cards and peeks at a card to pass to another player.`
+      : mustKeep
+        ? `${picker.name} peeks at a card — everyone else has ${targetCards}, so ${picker.name} must keep it face up.`
+        : `${picker.name} peeks privately at a card — keep it face up or give it face down?`,
+    "polite",
+  );
+}
+
+/**
+ * Here You Go!: picker chooses to Keep the card (flipped face up) or Give it to another seat (< 7 cards, kept face down).
+ */
+export function applyHereYouGoDecision(
+  state: TableState,
+  seatIndex: number,
+  decision: { type: "keep" } | { type: "give"; targetSeatIndex: number },
+): TableState {
+  if (
+    state.stage !== "playing" ||
+    state.currentTurnIndex !== seatIndex ||
+    !state.hereYouGo ||
+    state.hereYouGo.step !== "choose" ||
+    !state.hereYouGo.drawnCard
+  ) {
+    return state;
+  }
+
+  const hyg = state.hereYouGo;
+  const drawn = hyg.drawnCard;
+  if (!drawn) return state;
+  const seats = state.seats.map((s) => ({ ...s, cards: [...s.cards] }));
+  const picker = seats[seatIndex];
+
+  let recipientSeatIndex: number;
+  let announcementText: string;
+
+  if (decision.type === "keep") {
+    if (hyg.mustGive) return state;
+    const faceUpCard: Card = { ...drawn, faceUp: true };
+    picker.cards.push(faceUpCard);
+    picker.lastAction = `Kept ${formatCardShort(faceUpCard)} face up`;
+    recipientSeatIndex = seatIndex;
+    announcementText = `${picker.name} kept ${formatCardShort(faceUpCard)} face up (${picker.cards.length}/${hyg.targetCards}).`;
+  } else {
+    if (hyg.mustKeep) return state;
+    const target = seats[decision.targetSeatIndex];
+    if (
+      !target ||
+      target.seatIndex === seatIndex ||
+      target.folded ||
+      target.sittingOut ||
+      target.cards.length >= hyg.targetCards
+    ) {
+      return state;
+    }
+    const faceDownCard: Card = { ...drawn, faceUp: false };
+    target.cards.push(faceDownCard);
+    picker.lastAction = `Gave card to ${target.name}`;
+    target.lastAction = `Received face-down card`;
+    recipientSeatIndex = target.seatIndex;
+    announcementText = `${picker.name} gave a face-down card to ${target.name} (${target.cards.length}/${hyg.targetCards}).`;
+  }
+
+  const nextBase: TableState = pushAnnouncement(
+    {
+      ...state,
+      seats: seats.map((s) => ({ ...s, currentBet: 0, hasActedThisRound: false })),
+      currentBet: 0,
+      minRaise: state.ante * 2,
+      openedThisRound: false,
+      hereYouGo: {
+        ...hyg,
+        drawnCard: null,
+        step: "recipient-bet",
+        recipientSeatIndex,
+      },
+      currentTurnIndex: recipientSeatIndex,
+      turnDeadlineMs: Date.now() + TURN_TIMER_MS,
+    },
+    announcementText,
+    "polite",
+  );
+
+  // If the recipient cannot bet (all-in / 0 chips) or fewer than 2 players have chips to bet, move directly to the next pick
+  const recipient = nextBase.seats[recipientSeatIndex];
+  const bettingEligible = getBettingEligibleSeats(nextBase.seats);
+  if (!recipient || recipient.allIn || recipient.chips <= 0 || bettingEligible.length <= 1) {
+    return setupNextHereYouGoPick(nextBase, hyg.pickerSeatIndex, hyg.targetCards);
+  }
+
+  return nextBase;
+}
+
+/**
+ * Here You Go!: the player who received/kept the card decides whether to bet or pass (no bet).
+ */
+export function applyHereYouGoRecipientBet(
+  state: TableState,
+  seatIndex: number,
+  action: { type: "pass" } | { type: "bet"; amount: number } | { type: "all-in" },
+): TableState {
+  if (
+    state.stage !== "playing" ||
+    state.currentTurnIndex !== seatIndex ||
+    !state.hereYouGo ||
+    state.hereYouGo.step !== "recipient-bet"
+  ) {
+    return state;
+  }
+
+  const hyg = state.hereYouGo;
+  const actor = state.seats[seatIndex];
+
+  if (action.type === "pass") {
+    const next = pushAnnouncement(
+      {
+        ...state,
+        seats: state.seats.map((s, i) =>
+          i === seatIndex ? { ...s, lastAction: "No bet" } : s,
+        ),
+      },
+      `${actor.name} chose not to bet.`,
+      "polite",
+    );
+    return setupNextHereYouGoPick(next, hyg.pickerSeatIndex, hyg.targetCards);
+  }
+
+  // Recipient chose to bet — launch a mini No-Limit betting round around the table!
+  const withMiniBet: TableState = {
+    ...state,
+    hereYouGo: { ...hyg, step: "mini-betting" },
+  };
+  if (action.type === "all-in") {
+    return applyBetAction(withMiniBet, seatIndex, { type: "all-in" });
+  }
+  return applyBetAction(withMiniBet, seatIndex, { type: "raise", amount: action.amount });
+}
+
+/**
  * Turn timer expiry: safely resolves turn and announces accessibly.
  */
 export function handleTurnTimeout(state: TableState): TableState {
@@ -1323,6 +1723,56 @@ export function handleTurnTimeout(state: TableState): TableState {
       "assertive",
     );
     return applyCardOfferAction(ann, idx, state.cardOffer?.mustTake ? "take" : "decline");
+  }
+  if (phase.type === "purchase-market" && state.purchaseMarket) {
+    const cheapest = state.purchaseMarket.slots[0];
+    const ann = pushAnnouncement(
+      state,
+      `Turn timer expired for ${actor.name} — auto-bought $${cheapest.price} card.`,
+      "assertive",
+    );
+    return applyPurchaseCardAction(ann, idx, cheapest.id);
+  }
+  if (phase.type === "here-you-go" && state.hereYouGo) {
+    const hyg = state.hereYouGo;
+    if (hyg.step === "choose") {
+      if (hyg.mustGive) {
+        const target = state.seats.find(
+          (s) => s.seatIndex !== idx && !s.folded && !s.sittingOut && s.cards.length < hyg.targetCards,
+        );
+        if (target) {
+          const ann = pushAnnouncement(
+            state,
+            `Turn timer expired for ${actor.name} — auto-gave card to ${target.name}.`,
+            "assertive",
+          );
+          return applyHereYouGoDecision(ann, idx, { type: "give", targetSeatIndex: target.seatIndex });
+        }
+      }
+      const ann = pushAnnouncement(
+        state,
+        `Turn timer expired for ${actor.name} — auto-kept card face up.`,
+        "assertive",
+      );
+      return applyHereYouGoDecision(ann, idx, { type: "keep" });
+    }
+    if (hyg.step === "recipient-bet") {
+      const ann = pushAnnouncement(
+        state,
+        `Turn timer expired for ${actor.name} — chose no bet.`,
+        "assertive",
+      );
+      return applyHereYouGoRecipientBet(ann, idx, { type: "pass" });
+    }
+    if (hyg.step === "mini-betting") {
+      const toCall = Math.max(0, state.currentBet - actor.currentBet);
+      const ann = pushAnnouncement(
+        state,
+        `Turn timer expired for ${actor.name} — auto-${toCall === 0 ? "checked" : "folded"}.`,
+        "assertive",
+      );
+      return applyBetAction(ann, idx, toCall === 0 ? { type: "check" } : { type: "fold" });
+    }
   }
   if (phase.type === "choose-line") {
     const ann = pushAnnouncement(
@@ -1793,6 +2243,8 @@ export function startNextHand(state: TableState): TableState {
     cardOffer: null,
     paidExtraPrompt: null,
     flipToBeat: null,
+    purchaseMarket: null,
+    hereYouGo: null,
     showdown: null,
     stage: "variant-pick",
   };
@@ -1883,6 +2335,107 @@ export function runCpuStep(state: TableState): TableState {
       .slice(0, 3)
       .map((c) => c.id);
     return applyDrawAction(state, idx, discards);
+  }
+
+  if (phase.type === "purchase-market" && state.purchaseMarket) {
+    const slots = state.purchaseMarket.slots;
+    const faceUpSlots = slots.filter((sl) => sl.faceUp);
+    const blindSlot = slots.find((sl) => !sl.faceUp);
+
+    let bestSlot = faceUpSlots[0] ?? slots[0];
+    let bestScore = -Infinity;
+    for (const sl of faceUpSlots) {
+      const evalWith = evaluateBestHand([...seat.cards, sl.card], variant.wildCards.ranks);
+      const pairsHand = seat.cards.some((c) => c.rank === sl.card.rank);
+      const suitMatch = seat.cards.filter((c) => c.suit === sl.card.suit).length >= 3;
+      const value =
+        evalWith.category * 28 +
+        (pairsHand ? 18 : 0) +
+        (suitMatch ? 12 : 0) +
+        sl.card.rank -
+        sl.price * (1.1 - persona.aggression * 0.4);
+      if (value > bestScore) {
+        bestScore = value;
+        bestSlot = sl;
+      }
+    }
+
+    if (
+      blindSlot &&
+      seat.chips >= blindSlot.price * 4 &&
+      bestScore < 16 &&
+      Math.random() < 0.18 + persona.bluffRate * 0.6
+    ) {
+      return applyPurchaseCardAction(state, idx, blindSlot.id);
+    }
+
+    return applyPurchaseCardAction(state, idx, bestSlot.id);
+  }
+
+  if (phase.type === "here-you-go" && state.hereYouGo) {
+    const hyg = state.hereYouGo;
+    if (hyg.step === "choose" && hyg.drawnCard) {
+      if (hyg.mustKeep) {
+        return applyHereYouGoDecision(state, idx, { type: "keep" });
+      }
+      const eligibleTargets = state.seats.filter(
+        (s) => s.seatIndex !== idx && !s.folded && !s.sittingOut && s.cards.length < hyg.targetCards,
+      );
+      if (hyg.mustGive && eligibleTargets.length > 0) {
+        const target = eligibleTargets[Math.floor(Math.random() * eligibleTargets.length)];
+        return applyHereYouGoDecision(state, idx, {
+          type: "give",
+          targetSeatIndex: target.seatIndex,
+        });
+      }
+      const drawn = hyg.drawnCard;
+      const helpsMe =
+        seat.cards.some((c) => c.rank === drawn.rank) ||
+        drawn.rank >= 12 ||
+        seat.cards.filter((c) => c.suit === drawn.suit).length >= 3;
+      if (helpsMe || eligibleTargets.length === 0) {
+        return applyHereYouGoDecision(state, idx, { type: "keep" });
+      }
+      const target = eligibleTargets[Math.floor(Math.random() * eligibleTargets.length)];
+      return applyHereYouGoDecision(state, idx, {
+        type: "give",
+        targetSeatIndex: target.seatIndex,
+      });
+    }
+
+    if (hyg.step === "recipient-bet") {
+      const evalHand = evaluateBestHand(seat.cards, variant.wildCards.ranks);
+      const strength = Math.min(1, evalHand.category / 5 + (evalHand.score[1] ?? 7) / 40);
+      const roll = Math.random();
+      if (
+        seat.chips >= state.ante * 2 &&
+        (strength > persona.tightness + 0.18 || roll < persona.bluffRate * 0.7)
+      ) {
+        const betSize = Math.min(
+          seat.chips,
+          Math.max(state.ante * 2, Math.round(state.pot * (0.3 + persona.aggression * 0.35))),
+        );
+        if (betSize >= seat.chips) {
+          return applyHereYouGoRecipientBet(state, idx, { type: "all-in" });
+        }
+        return applyHereYouGoRecipientBet(state, idx, { type: "bet", amount: betSize });
+      }
+      return applyHereYouGoRecipientBet(state, idx, { type: "pass" });
+    }
+
+    if (hyg.step === "mini-betting") {
+      const evalHand = evaluateBestHand(seat.cards, variant.wildCards.ranks);
+      const strength = Math.min(1, evalHand.category / 5 + (evalHand.score[1] ?? 7) / 40);
+      const toCall = Math.max(0, state.currentBet - seat.currentBet);
+      const potOdds = toCall / Math.max(1, state.pot + toCall);
+      if (toCall === 0) {
+        return applyBetAction(state, idx, { type: "check" });
+      }
+      if (strength < potOdds * persona.tightness && Math.random() > persona.bluffRate) {
+        return applyBetAction(state, idx, { type: "fold" });
+      }
+      return applyBetAction(state, idx, { type: "call" });
+    }
   }
 
   if (phase.type === "bet") {

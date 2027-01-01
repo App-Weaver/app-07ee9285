@@ -104,48 +104,50 @@ export function VariantPicker({
           </h2>
         </div>
         <span className="rounded-full border border-emerald-600/60 bg-emerald-950 px-3 py-1 text-xs font-bold text-emerald-200">
-          12 Playable · 3 House Slots
+          {playable.length} Playable{houseSlots.length > 0 ? ` · ${houseSlots.length} House Slots` : " Variants"}
         </span>
       </div>
 
-      {/* 12 Playable Launch Variants */}
+      {/* Playable Variants */}
       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
         {playable.map(renderPlayableCard)}
       </div>
 
-      {/* 3 House Slots (Visibly Marked Unavailable — Rules Not Set Yet) */}
-      <div className="mt-1 border-t border-slate-800 pt-3">
-        <p className="mb-2 text-xs font-bold tracking-wider text-slate-400 uppercase">
-          House Variant Slots (Unavailable Until Rules Land)
-        </p>
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-          {houseSlots.map((slot) => (
-            <div
-              key={slot.id}
-              aria-disabled="true"
-              className="flex flex-col justify-between rounded-xl border border-dashed border-slate-700 bg-slate-900/50 p-3 opacity-75"
-            >
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-sm font-bold text-slate-300">{slot.name}</h3>
-                  <Lock className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden="true" />
-                </div>
-                <p className="mt-1 inline-block rounded bg-slate-800 px-2 py-0.5 text-[11px] font-semibold text-amber-300/90">
-                  rules not set yet
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled
-                aria-label={`${slot.name} — rules not set yet, unavailable`}
-                className="mt-3 min-h-[40px] w-full cursor-not-allowed rounded-lg border border-slate-700 bg-slate-800/70 px-3 py-1.5 text-xs font-bold text-slate-500"
+      {/* Unconfigured House Slots (if any remain) */}
+      {houseSlots.length > 0 && (
+        <div className="mt-1 border-t border-slate-800 pt-3">
+          <p className="mb-2 text-xs font-bold tracking-wider text-slate-400 uppercase">
+            House Variant Slots (Unavailable Until Rules Land)
+          </p>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            {houseSlots.map((slot) => (
+              <div
+                key={slot.id}
+                aria-disabled="true"
+                className="flex flex-col justify-between rounded-xl border border-dashed border-slate-700 bg-slate-900/50 p-3 opacity-75"
               >
-                Unavailable — rules not set yet
-              </button>
-            </div>
-          ))}
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold text-slate-300">{slot.name}</h3>
+                    <Lock className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden="true" />
+                  </div>
+                  <p className="mt-1 inline-block rounded bg-slate-800 px-2 py-0.5 text-[11px] font-semibold text-amber-300/90">
+                    rules not set yet
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled
+                  aria-label={`${slot.name} — rules not set yet, unavailable`}
+                  className="mt-3 min-h-[40px] w-full cursor-not-allowed rounded-lg border border-slate-700 bg-slate-800/70 px-3 py-1.5 text-xs font-bold text-slate-500"
+                >
+                  Unavailable — rules not set yet
+                </button>
+              </div>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
     </section>
   );
 }

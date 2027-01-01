@@ -32,7 +32,10 @@ import {
   applyCrossLineChoice,
   applyDrawAction,
   applyFlipToBeatAction,
+  applyHereYouGoDecision,
+  applyHereYouGoRecipientBet,
   applyPaidExtraAction,
+  applyPurchaseCardAction,
   collectAntesAndDeal,
   createSoloTable,
   handleTurnTimeout,
@@ -392,6 +395,33 @@ export function HouseRulesPokerApp({
     setActiveTable((prev) => applyCardOfferAction(prev, 0, decision));
   };
 
+  const handlePurchaseCard = (slotId: string) => {
+    playChipClick(3);
+    playCardFlip(2);
+    setActiveTable((prev) => applyPurchaseCardAction(prev, 0, slotId));
+  };
+
+  const handleHereYouGoDecision = (
+    decision: { type: "keep" } | { type: "give"; targetSeatIndex: number },
+  ) => {
+    playCardFlip(decision.type === "keep" ? 3 : 1);
+    setActiveTable((prev) => applyHereYouGoDecision(prev, 0, decision));
+  };
+
+  const handleHereYouGoBet = (
+    action: { type: "pass" } | { type: "bet"; amount: number } | { type: "all-in" },
+  ) => {
+    if (action.type === "pass") {
+      playChipClick(0);
+    } else if (action.type === "all-in") {
+      playChipClick(5);
+      setShakeTrigger((n) => n + 1);
+    } else {
+      playChipClick(3);
+    }
+    setActiveTable((prev) => applyHereYouGoRecipientBet(prev, 0, action));
+  };
+
   const handleCrossLine = (line: "vertical" | "horizontal") => {
     playAlertPing();
     setActiveTable((prev) => applyCrossLineChoice(prev, 0, line));
@@ -429,7 +459,7 @@ export function HouseRulesPokerApp({
                 House Rules Poker
               </h1>
               <p className="text-[10px] font-semibold text-emerald-300/80">
-                12 Variants · No-Limit · {meta.variantsWon.length}/12 Mastered
+                15 Variants · No-Limit · {meta.variantsWon.length}/15 Mastered
               </p>
             </div>
           </div>
@@ -539,6 +569,9 @@ export function HouseRulesPokerApp({
               onFlipToBeat={handleFlipToBeat}
               onPaidExtra={handlePaidExtra}
               onCardOffer={handleCardOffer}
+              onPurchaseCard={handlePurchaseCard}
+              onHereYouGoDecision={handleHereYouGoDecision}
+              onHereYouGoBet={handleHereYouGoBet}
               onCrossLineChoice={handleCrossLine}
               onNextHand={handleNextHand}
               onOpenRules={(vid) => setRulesModalVariantId(vid)}

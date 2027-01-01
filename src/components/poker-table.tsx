@@ -27,6 +27,13 @@ interface PokerTableProps {
   onFlipToBeat: (cardId?: string) => void;
   onPaidExtra: (accept: boolean) => void;
   onCardOffer: (decision: "take" | "decline") => void;
+  onPurchaseCard: (slotId: string) => void;
+  onHereYouGoDecision: (
+    decision: { type: "keep" } | { type: "give"; targetSeatIndex: number },
+  ) => void;
+  onHereYouGoBet: (
+    action: { type: "pass" } | { type: "bet"; amount: number } | { type: "all-in" },
+  ) => void;
   onCrossLineChoice: (line: "vertical" | "horizontal") => void;
   onNextHand: () => void;
   onOpenRules: (variantId: string) => void;
@@ -48,6 +55,9 @@ export function PokerTable({
   onFlipToBeat,
   onPaidExtra,
   onCardOffer,
+  onPurchaseCard,
+  onHereYouGoDecision,
+  onHereYouGoBet,
   onCrossLineChoice,
   onNextHand,
   onOpenRules,
@@ -424,6 +434,81 @@ export function PokerTable({
               </div>
             )}
 
+            {/* Sliding Card Market (The Purchase Game & The Purchase Game Extended) */}
+            {state.purchaseMarket && state.stage === "playing" && (
+              <div
+                aria-label="Purchase card market"
+                className="flex w-full max-w-xl flex-col items-center gap-2 rounded-2xl border border-amber-400/50 bg-slate-950/85 px-4 py-3"
+              >
+                <div className="flex flex-wrap items-center justify-center gap-2 text-[11px]">
+                  <span className="font-extrabold tracking-wider text-amber-300 uppercase">
+                    Sliding Card Market · Buy to {state.purchaseMarket.targetCards} Cards
+                  </span>
+                  <span className="rounded bg-slate-800 px-2 py-0.5 font-semibold text-slate-200">
+                    Higher face-up slots slide down when bought
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-3 py-1">
+                  {state.purchaseMarket.slots.map((slot) => {
+                    const canClick =
+                      state.currentTurnIndex === humanSeatIndex &&
+                      phase?.type === "purchase-market";
+                    return (
+                      <div key={slot.id} className="flex flex-col items-center gap-1">
+                        <PlayingCard
+                          card={slot.card}
+                          canSeeFaceDown={false}
+                          size="md"
+                          badgeText={slot.faceUp ? `$${slot.price}` : `$${slot.price} BLIND`}
+                          selectable={canClick}
+                          onClick={canClick ? () => onPurchaseCard(slot.id) : undefined}
+                        />
+                        <span className="text-[11px] font-black text-amber-300">
+                          ${slot.price} {slot.faceUp ? "Face Up" : "Face Down"}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Here You Go! Center Stage */}
+            {state.hereYouGo && state.stage === "playing" && (
+              <div
+                aria-label="Here You Go active card"
+                className="flex flex-col items-center gap-1.5 rounded-2xl border border-amber-400/50 bg-slate-950/85 px-4 py-3"
+              >
+                <span className="text-[11px] font-extrabold tracking-wider text-amber-300 uppercase">
+                  Here You Go! ·{" "}
+                  {state.hereYouGo.step === "choose"
+                    ? `${state.seats[state.hereYouGo.pickerSeatIndex]?.name} Peeked`
+                    : state.hereYouGo.step === "recipient-bet"
+                      ? `${state.seats[state.hereYouGo.recipientSeatIndex ?? 0]?.name} Decides to Bet`
+                      : "Recipient Bet Active"}
+                </span>
+                {state.hereYouGo.step === "choose" && state.hereYouGo.drawnCard && (
+                  <PlayingCard
+                    card={state.hereYouGo.drawnCard}
+                    canSeeFaceDown={state.hereYouGo.pickerSeatIndex === humanSeatIndex}
+                    size="md"
+                    badgeText={
+                      state.hereYouGo.pickerSeatIndex === humanSeatIndex ? "PEEK" : "HIDDEN"
+                    }
+                  />
+                )}
+                <p className="text-center text-xs font-medium text-slate-200">
+                  {state.hereYouGo.step === "choose"
+                    ? state.hereYouGo.pickerSeatIndex === humanSeatIndex
+                      ? "Only you can see this card. Keep it face up or give it face down."
+                      : `${state.seats[state.hereYouGo.pickerSeatIndex]?.name} is deciding whether to keep or pass.`
+                    : state.hereYouGo.step === "recipient-bet"
+                      ? `${state.seats[state.hereYouGo.recipientSeatIndex ?? 0]?.name} received the card and chooses whether to bet.`
+                      : "Mini betting round in progress before the next pick."}
+                </p>
+              </div>
+            )}
+
             {/* Ghost Seat (Nighttime Baseball Extended) — No Chip Stack, Never Action Controls */}
             {state.ghostSeat?.enabled && (
               <div
@@ -657,6 +742,9 @@ export function PokerTable({
                   onFlipToBeat={() => onFlipToBeat()}
                   onPaidExtra={onPaidExtra}
                   onCardOffer={onCardOffer}
+                  onPurchaseCard={onPurchaseCard}
+                  onHereYouGoDecision={onHereYouGoDecision}
+                  onHereYouGoBet={onHereYouGoBet}
                 />
               )}
             </section>

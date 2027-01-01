@@ -9,7 +9,10 @@ import {
   applyCrossLineChoice,
   applyDrawAction,
   applyFlipToBeatAction,
+  applyHereYouGoDecision,
+  applyHereYouGoRecipientBet,
   applyPaidExtraAction,
+  applyPurchaseCardAction,
   collectAntesAndDeal,
   selectDealerVariant,
   STARTING_STACK,
@@ -51,6 +54,27 @@ function maskStateForPlayer(state: TableState, viewerKey: string | null): TableS
           cards: state.ghostSeat.cards.map((c, idx) =>
             c.faceUp || state.ghostSeat!.revealed ? c : maskCard(c, idx),
           ),
+        }
+      : null,
+    purchaseMarket: state.purchaseMarket
+      ? {
+          ...state.purchaseMarket,
+          slots: state.purchaseMarket.slots.map((sl, idx) =>
+            sl.faceUp ? sl : { ...sl, card: maskCard(sl.card, idx) },
+          ),
+        }
+      : null,
+    hereYouGo: state.hereYouGo
+      ? {
+          ...state.hereYouGo,
+          drawnCard:
+            state.hereYouGo.drawnCard &&
+            viewerKey !== null &&
+            state.seats[state.hereYouGo.pickerSeatIndex]?.id === viewerKey
+              ? state.hereYouGo.drawnCard
+              : state.hereYouGo.drawnCard
+                ? maskCard(state.hereYouGo.drawnCard, 99)
+                : null,
         }
       : null,
     seats: state.seats.map((seat) => {
@@ -261,6 +285,29 @@ export async function POST(
     if (seatIndex === -1) return NextResponse.json({ error: "Not seated." }, { status: 403 });
     const decision = body.decision === "take" ? "take" : "decline";
     state = applyCardOfferAction(state, seatIndex, decision);
+  } else if (body.action === "purchase-card") {
+    if (seatIndex === -1) return NextResponse.json({ error: "Not seated." }, { status: 403 });
+    const slotId = typeof body.slotId === "string" ? body.slotId : "";
+    state = applyPurchaseCardAction(state, seatIndex, slotId);
+  } else if (body.action === "here-you-go-decision") {
+    if (seatIndex === -1) return NextResponse.json({ error: "Not seated." }, { status: 403 });
+    if (body.decision === "keep") {
+      state = applyHereYouGoDecision(state, seatIndex, { type: "keep" });
+    } else if (body.decision === "give" && typeof body.targetSeatIndex === "number") {
+      state = applyHereYouGoDecision(state, seatIndex, {
+        type: "give",
+        targetSeatIndex: body.targetSeatIndex,
+      });
+    }
+  } else if (body.action === "here-you-go-bet") {
+    if (seatIndex === -1) return NextResponse.json({ error: "Not seated." }, { status: 403 });
+    if (body.betChoice === "pass") {
+      state = applyHereYouGoRecipientBet(state, seatIndex, { type: "pass" });
+    } else if (body.betChoice === "all-in") {
+      state = applyHereYouGoRecipientBet(state, seatIndex, { type: "all-in" });
+    } else if (body.betChoice === "bet" && typeof body.amount === "number") {
+      state = applyHereYouGoRecipientBet(state, seatIndex, { type: "bet", amount: body.amount });
+    }
   } else if (body.action === "choose-line") {
     if (seatIndex === -1) return NextResponse.json({ error: "Not seated." }, { status: 403 });
     const line = body.line === "horizontal" ? "horizontal" : "vertical";

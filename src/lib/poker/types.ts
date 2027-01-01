@@ -51,6 +51,8 @@ export type PhaseStepType =
   | "choose-flip"
   | "flip-to-beat"
   | "offer-up-card"
+  | "purchase-market"
+  | "here-you-go"
   | "community-flip"
   | "draw"
   | "bet"
@@ -145,6 +147,14 @@ export interface VariantDefinition {
     maxDeclinesBeforeForced: number;
     finalHiddenCard: boolean;
   };
+  purchaseMarket?: {
+    faceUpPrices: number[];
+    faceDownPrice: number;
+    targetCards: number;
+  };
+  hereYouGo?: {
+    targetCards: number;
+  };
   phases: PhaseStep[];
   rules: VariantRulesText;
 }
@@ -212,6 +222,28 @@ export interface FlipToBeatState {
   actedThisCycle: string[];
 }
 
+export interface PurchaseMarketSlot {
+  id: string;
+  price: number;
+  faceUp: boolean;
+  card: Card;
+}
+
+export interface PurchaseMarketState {
+  slots: PurchaseMarketSlot[];
+  targetCards: number;
+}
+
+export interface HereYouGoState {
+  pickerSeatIndex: number;
+  drawnCard: Card | null;
+  step: "choose" | "recipient-bet" | "mini-betting";
+  recipientSeatIndex: number | null;
+  mustKeep: boolean;
+  mustGive: boolean;
+  targetCards: number;
+}
+
 export interface ShowdownSeatSummary {
   seatId: string;
   seatName: string;
@@ -268,6 +300,8 @@ export interface TableState {
   cardOffer: CardOfferState | null;
   paidExtraPrompt: PaidExtraPrompt | null;
   flipToBeat: FlipToBeatState | null;
+  purchaseMarket: PurchaseMarketState | null;
+  hereYouGo: HereYouGoState | null;
   pendingDrawSelection: string[];
   turnDeadlineMs: number | null;
   showdown: ShowdownSummary | null;

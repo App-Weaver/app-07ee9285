@@ -15,6 +15,13 @@ interface BettingControlsProps {
   onFlipToBeat: () => void;
   onPaidExtra: (accept: boolean) => void;
   onCardOffer: (decision: "take" | "decline") => void;
+  onPurchaseCard: (slotId: string) => void;
+  onHereYouGoDecision: (
+    decision: { type: "keep" } | { type: "give"; targetSeatIndex: number },
+  ) => void;
+  onHereYouGoBet: (
+    action: { type: "pass" } | { type: "bet"; amount: number } | { type: "all-in" },
+  ) => void;
 }
 
 export function BettingControls({
@@ -26,6 +33,9 @@ export function BettingControls({
   onFlipToBeat,
   onPaidExtra,
   onCardOffer,
+  onPurchaseCard,
+  onHereYouGoDecision,
+  onHereYouGoBet,
 }: BettingControlsProps) {
   const human = state.seats[humanSeatIndex];
   const variant = getVariantById(state.variantId);
@@ -63,9 +73,13 @@ export function BettingControls({
     ? canSeatOpenBetting(state, humanSeatIndex)
     : { allowed: true };
 
+  const isBettingActive =
+    phase?.type === "bet" ||
+    (phase?.type === "here-you-go" && state.hereYouGo?.step === "mini-betting");
+
   // Keyboard shortcuts for accessibility & power users (F Fold, C Check/Call, R Raise, A All-In)
   useEffect(() => {
-    if (!isHumanTurn || !phase || phase.type !== "bet" || state.paidExtraPrompt) return;
+    if (!isHumanTurn || !isBettingActive || state.paidExtraPrompt) return;
     const handleKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
@@ -73,9 +87,9 @@ export function BettingControls({
       if (key === "f") {
         e.preventDefault();
         if (variant.ghostSeat?.enabled && !confirmGhostFold) {
-          setConfirmGhostFold(true);
+          setGhostFoldState({ key: turnKey, open: true });
         } else {
-          setConfirmGhostFold(false);
+          setGhostFoldState({ key: turnKey, open: false });
           onBet({ type: "fold" });
         }
       } else if (key === "c") {
@@ -93,7 +107,7 @@ export function BettingControls({
     return () => window.removeEventListener("keydown", handleKey);
   }, [
     isHumanTurn,
-    phase,
+    isBettingActive,
     state.paidExtraPrompt,
     toCall,
     openCheck.allowed,
@@ -101,6 +115,7 @@ export function BettingControls({
     raiseAmount,
     variant.ghostSeat?.enabled,
     confirmGhostFold,
+    turnKey,
     onBet,
   ]);
 
@@ -196,6 +211,186 @@ export function BettingControls({
         </div>
       </div>
     );
+  }
+
+  // 2.5 The Purchase Game / Extended Card Market Controls
+  if (phase.type === "purchase-market" && state.purchaseMarket) {
+    const market = state.purchaseMarket;
+    return (
+      <div
+        role="region"
+        aria-label="Purchase card market controls"
+        className="flex flex-col gap-2.5 rounded-2xl border-2 border-amber-400 bg-slate-950/95 p-3.5 shadow-xl"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="font-extrabold tracking-wide text-amber-300 uppercase">
+            Buy 1 Card From Market ({human.cards.length}/{market.targetCards} cards)
+          </span>
+          <span className="rounded-full bg-slate-800 px-2.5 py-0.5 font-semibold text-slate-200">
+            Face-up stays public · $25 stays hidden
+          </span>
+        </div>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {market.slots.map((slot) => {
+            const actualCost = Math.min(human.chips, slot.price);
+            return (
+              <button
+                key={slot.id}
+                type="button"
+                onClick={() => onPurchaseCard(slot.id)}
+                aria-label={
+                  slot.faceUp
+                    ? `Buy ${formatCardShort(slot.card)} face up for $${actualCost}`
+                    : `Buy face-down blind card for $${actualCost}`
+                }
+                className={`flex min-h-[52px] flex-col items-center justify-center rounded-xl px-3 py-2 text-sm font-extrabold transition-transform active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                  slot.faceUp
+                    ? "bg-emerald-500 text-slate-950 hover:bg-emerald-400"
+                    : "border border-amber-400/70 bg-amber-400/20 text-amber-200 hover:bg-amber-400/30"
+                }`}
+              >
+                <span>{slot.faceUp ? formatCardShort(slot.card) : "Blind Down"}</span>
+                <span className="text-[11px] font-black opacity-90">
+                  Buy ${actualCost}
+                  {actualCost < slot.price ? " (All-In)" : ""}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  // 2.6 Here You Go! Keep / Give & Recipient Bet Controls
+  if (phase.type === "here-you-go" && state.hereYouGo && state.hereYouGo.step !== "mini-betting") {
+    const hyg = state.hereYouGo;
+
+    if (hyg.step === "choose" && hyg.drawnCard) {
+      const eligibleTargets = state.seats.filter(
+        (s) =>
+          s.seatIndex !== humanSeatIndex &&
+          !s.folded &&
+          !s.sittingOut &&
+          s.cards.length < hyg.targetCards,
+      );
+      return (
+        <div
+          role="region"
+          aria-label="Here You Go keep or give decision"
+          className="flex flex-col gap-2.5 rounded-2xl border-2 border-amber-400 bg-slate-950/95 p-3.5 shadow-xl"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-extrabold tracking-wide text-amber-300 uppercase">
+              You Peeked: {formatCardShort(hyg.drawnCard)} (Private)
+            </span>
+            <span className="rounded-full bg-slate-800 px-2.5 py-0.5 font-semibold text-slate-200">
+              {hyg.mustGive
+                ? "You have 7 cards — must pass"
+                : hyg.mustKeep
+                  ? "Everyone else has 7 — must keep"
+                  : "Keep face up OR give face down"}
+            </span>
+          </div>
+
+          {!hyg.mustGive && (
+            <button
+              type="button"
+              onClick={() => onHereYouGoDecision({ type: "keep" })}
+              aria-label={`Keep ${formatCardShort(hyg.drawnCard)} face up`}
+              className="min-h-[48px] w-full rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-black text-slate-950 transition-transform hover:bg-emerald-400 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+              Keep {formatCardShort(hyg.drawnCard)} (Flip Face Up)
+            </button>
+          )}
+
+          {!hyg.mustKeep && eligibleTargets.length > 0 && (
+            <div className="flex flex-col gap-1.5">
+              <span className="text-[11px] font-bold tracking-wide text-slate-300 uppercase">
+                Or Give Face Down To (Hidden from everyone else):
+              </span>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {eligibleTargets.map((target) => (
+                  <button
+                    key={target.id}
+                    type="button"
+                    onClick={() =>
+                      onHereYouGoDecision({ type: "give", targetSeatIndex: target.seatIndex })
+                    }
+                    aria-label={`Give card face down to ${target.name}`}
+                    className="min-h-[44px] rounded-xl border border-amber-400/50 bg-slate-800 px-3 py-2 text-xs font-extrabold text-amber-200 transition-transform hover:border-amber-300 hover:bg-slate-700 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+                  >
+                    {target.name} ({target.cards.length}/{hyg.targetCards})
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    if (hyg.step === "recipient-bet") {
+      const minBet = Math.min(human.chips, state.ante * 2);
+      const chosenBet = Math.max(minBet, Math.min(human.chips, raiseAmount));
+      return (
+        <div
+          role="region"
+          aria-label="Here You Go recipient betting choice"
+          className="flex flex-col gap-2.5 rounded-2xl border-2 border-emerald-400 bg-slate-950/95 p-3.5 shadow-xl"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-extrabold tracking-wide text-emerald-300 uppercase">
+              You Received the Card — Bet or Pass?
+            </span>
+            <span className="font-mono text-amber-300">Pot: ${state.pot}</span>
+          </div>
+          {human.chips > minBet && (
+            <div className="flex items-center gap-3 rounded-xl bg-slate-900 px-3 py-2">
+              <label htmlFor="hyg-bet-slider" className="text-xs font-bold text-slate-300">
+                Bet Size
+              </label>
+              <input
+                id="hyg-bet-slider"
+                type="range"
+                min={minBet}
+                max={human.chips}
+                step={Math.max(5, state.ante)}
+                value={chosenBet}
+                onChange={(e) => setRaiseAmount(Number(e.target.value))}
+                className="h-2 flex-1 accent-amber-400"
+              />
+              <span className="min-w-[60px] text-right font-mono text-xs font-black text-amber-300">
+                ${chosenBet}
+              </span>
+            </div>
+          )}
+          <div className="grid grid-cols-3 gap-2">
+            <button
+              type="button"
+              onClick={() => onHereYouGoBet({ type: "pass" })}
+              className="min-h-[48px] rounded-xl border border-slate-600 bg-slate-800 px-3 py-2 text-sm font-extrabold text-white transition-transform hover:bg-slate-700 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+            >
+              No Bet
+            </button>
+            <button
+              type="button"
+              onClick={() => onHereYouGoBet({ type: "bet", amount: chosenBet })}
+              className="min-h-[48px] rounded-xl bg-amber-400 px-3 py-2 text-sm font-black text-slate-950 transition-transform hover:bg-amber-300 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+              Bet ${chosenBet}
+            </button>
+            <button
+              type="button"
+              onClick={() => onHereYouGoBet({ type: "all-in" })}
+              className="min-h-[48px] rounded-xl bg-orange-500 px-3 py-2 text-sm font-black text-white transition-transform hover:bg-orange-400 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+              All-In (${human.chips})
+            </button>
+          </div>
+        </div>
+      );
+    }
   }
 
   // 3. Roll Your Own: Choose a face-down card to flip

@@ -92,6 +92,8 @@ export async function POST(req: NextRequest) {
     cardOffer: null,
     paidExtraPrompt: null,
     flipToBeat: null,
+    purchaseMarket: null,
+    hereYouGo: null,
     pendingDrawSelection: [],
     turnDeadlineMs: null,
     showdown: null,

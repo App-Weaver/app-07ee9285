@@ -17,7 +17,20 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "House Rules Poker",
   description:
-    "Dealer's-choice No-Limit poker with 12 launch variants, 7 difficulty-tuned CPUs, daily seeded challenges, and private human-only invite rooms.",
+    "Dealer's-choice No-Limit poker with 15 playable variants, 7 difficulty-tuned CPUs, daily seeded challenges, and private human-only invite rooms.",
+  appleWebApp: {
+    capable: true,
+    title: "House Rules",
+    statusBarStyle: "black-translucent",
+  },
+  icons: {
+    icon: [
+      { url: "/icon.svg", type: "image/svg+xml" },
+      { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: [{ url: "/apple-icon.png", sizes: "180x180", type: "image/png" }],
+  },
 };
 
 export const viewport: Viewport = {

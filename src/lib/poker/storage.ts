@@ -110,10 +110,10 @@ export function getClosestMilestone(meta: MetaProgress): NextMilestone {
       percent: Math.round((Math.min(5, meta.variantsPlayed.length) / 5) * 100),
     },
     {
-      label: "Master All 12 Launch Variants (Win 1 Hand Each)",
-      current: Math.min(12, meta.variantsWon.length),
-      target: 12,
-      percent: Math.round((Math.min(12, meta.variantsWon.length) / 12) * 100),
+      label: "Master All 15 Variants (Win 1 Hand Each)",
+      current: Math.min(15, meta.variantsWon.length),
+      target: 15,
+      percent: Math.round((Math.min(15, meta.variantsWon.length) / 15) * 100),
     },
     {
       label: "Build a $2,500 Bankroll",

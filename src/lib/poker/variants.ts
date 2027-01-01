@@ -536,7 +536,7 @@ export const VARIANTS: VariantDefinition[] = [
     category: "holdem-community",
     deck: STANDARD_DECK,
     wildCards: { ranks: [], description: "No wild cards." },
-    privateCards: { initialDown: 2, initialUp: 0, maxPrivate: 2 },
+    privateCards: { initialDown: 4, initialUp: 0, maxPrivate: 4 },
     communityCards: {
       layout: "cross",
       count: 5,
@@ -554,9 +554,9 @@ export const VARIANTS: VariantDefinition[] = [
       { name: "Final Betting (After Line Choice)" },
     ],
     handRanking: { type: "standard-high", chooseLine: "cross" },
-    splitPot: { type: "none", description: "Best 5-card hand using your chosen cross line wins." },
+    splitPot: { type: "none", description: "Best 5-card hand using your 4 hole cards and chosen cross line wins." },
     phases: [
-      { id: "deal", type: "deal-initial", label: "Deal 2 Hole Cards + 5 Face-Down Cross Cards" },
+      { id: "deal", type: "deal-initial", label: "Deal 4 Hole Cards + 5 Face-Down Cross Cards" },
       { id: "bet-0", type: "bet", label: "Pre-Flip Betting" },
       { id: "flip-1", type: "dealer-cross-flip", label: "1st Cross Card Flip" },
       { id: "bet-1", type: "bet", label: "1st Cross Card Betting" },
@@ -575,7 +575,7 @@ export const VARIANTS: VariantDefinition[] = [
     rules: {
       overview:
         "Two intersecting three-card boards share a single Center card. Betting opens before any Cross card flips, continues after each flip, and finishes with one final betting round after players lock in their line.",
-      deal: "Each player receives 2 private hole cards. Five community cards are placed completely face down in a Cross (+) shape: North, East, South, West, and Center.",
+      deal: "Each player receives 4 private hole cards face down. Five community cards are placed completely face down in a Cross (+) shape: North, East, South, West, and Center.",
       specialRules: [
         "Pre-Flip Betting: There is a round of betting after hole cards are dealt and before any Cross card is flipped.",
         "Dealer Flip Choice: When you are the dealer (or chose the game), you pick which of the 5 Cross cards to flip each round in any order.",

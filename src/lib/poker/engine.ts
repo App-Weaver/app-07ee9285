@@ -854,21 +854,24 @@ function advancePhase(state: TableState): TableState {
     }
 
     if (step.type === "offer-up-card") {
+      const maxUpCards = variant.cardOffer?.upCardsPerPlayer ?? 4;
+      const needsUp = (s: SeatState) =>
+        !s.folded && !s.sittingOut && s.cards.filter((c) => c.faceUp).length < maxUpCards;
       const deck = [...current.deck];
+      const firstNeeding = findNextSeatIndex(current.seats, current.dealerIndex, needsUp);
+      if (firstNeeding === -1) {
+        nextIndex++;
+        continue;
+      }
       const nextCard = deck.pop();
-      const firstNeeding = findNextSeatIndex(
-        current.seats,
-        current.dealerIndex,
-        (s) => !s.folded && !s.sittingOut,
-      );
-      if (!nextCard || firstNeeding === -1) {
+      if (!nextCard) {
         nextIndex++;
         continue;
       }
       const offeredCard: Card = { ...nextCard, faceUp: true };
-      const activeCount = getActiveSeats(current.seats).length;
+      const needingAnyCount = current.seats.filter(needsUp).length;
       const maxDeclines = variant.cardOffer?.maxDeclinesBeforeForced ?? 2;
-      const mustTake = activeCount <= 1;
+      const mustTake = needingAnyCount <= 1;
       const offeredState: TableState = {
         ...current,
         deck,
@@ -1948,14 +1951,26 @@ export function applyCardOfferAction(
   const offer = state.cardOffer;
   if (!offer || offer.step !== "offer" || offer.offeredToSeatIndex !== seatIndex) return state;
 
+  const variant = getVariantById(state.variantId);
+  const maxUpCards = variant.cardOffer?.upCardsPerPlayer ?? 4;
+  const needsUp = (s: SeatState) =>
+    !s.folded && !s.sittingOut && s.cards.filter((c) => c.faceUp).length < maxUpCards;
+
   const actualDecision = offer.mustTake ? "take" : decision;
   const seats = state.seats.map((s) => ({ ...s, cards: [...s.cards] }));
   const actor = seats[seatIndex];
 
+  // Safety guard: once a player has 4 face-up cards, never offer or deal them another up-card
+  if (actor.cards.filter((c) => c.faceUp).length >= maxUpCards) {
+    return continueCardOfferAfterBet(state, seatIndex);
+  }
+
   if (actualDecision === "take") {
     actor.cards.push({ ...offer.card, faceUp: true });
     actor.lastAction = `Took ${formatCardShort(offer.card)}`;
-    const received = [...offer.receivedThisRound, actor.id];
+    const received = offer.receivedThisRound.includes(actor.id)
+      ? offer.receivedThisRound
+      : [...offer.receivedThisRound, actor.id];
 
     const updatedState: TableState = {
       ...state,
@@ -1997,31 +2012,22 @@ export function applyCardOfferAction(
     );
   }
 
-  // Declined: pass same card to next player (preferring players who still need an up-card,
-  // or wrapping to the next active player so 2-player rooms always allow 2 declines before forcing)
+  // Declined: pass same card to next player who still has fewer than 4 face-up cards
   actor.lastAction = `Declined ${formatCardShort(offer.card)}`;
   const nextDeclines = offer.declines + 1;
-  const activeSeats = getActiveSeats(seats);
-  const otherNeedingIdx = findNextSeatIndex(
+  const needingAnyCount = seats.filter(needsUp).length;
+  const otherNeedingRoundIdx = findNextSeatIndex(
     seats,
     seatIndex,
-    (s) =>
-      s.seatIndex !== seatIndex &&
-      !s.folded &&
-      !s.sittingOut &&
-      !offer.receivedThisRound.includes(s.id),
+    (s) => s.seatIndex !== seatIndex && needsUp(s) && !offer.receivedThisRound.includes(s.id),
   );
   const nextOfferIdx =
-    otherNeedingIdx !== -1
-      ? otherNeedingIdx
-      : findNextSeatIndex(
-          seats,
-          seatIndex,
-          (s) => s.seatIndex !== seatIndex && !s.folded && !s.sittingOut,
-        );
+    otherNeedingRoundIdx !== -1
+      ? otherNeedingRoundIdx
+      : findNextSeatIndex(seats, seatIndex, (s) => s.seatIndex !== seatIndex && needsUp(s));
   const resolvedNextIdx = nextOfferIdx !== -1 ? nextOfferIdx : seatIndex;
 
-  const mustTake = nextDeclines >= offer.maxDeclines || activeSeats.length <= 1;
+  const mustTake = nextDeclines >= offer.maxDeclines || needingAnyCount <= 1;
 
   let next: TableState = {
     ...state,
@@ -2159,17 +2165,22 @@ function continueCardOfferAfterBet(state: TableState, fromSeatIndex: number): Ta
     return resolveShowdown({ ...state, cardOffer: null });
   }
 
-  const needingSeats = state.seats.filter(
-    (s) => !s.folded && !s.sittingOut && !offer.receivedThisRound.includes(s.id),
+  const variant = getVariantById(state.variantId);
+  const maxUpCards = variant.cardOffer?.upCardsPerPlayer ?? 4;
+  const needsUp = (s: SeatState) =>
+    !s.folded && !s.sittingOut && s.cards.filter((c) => c.faceUp).length < maxUpCards;
+
+  const needingThisRound = state.seats.filter(
+    (s) => needsUp(s) && !offer.receivedThisRound.includes(s.id),
   );
-  if (needingSeats.length === 0) {
+  if (needingThisRound.length === 0) {
     return advancePhase({ ...state, cardOffer: null });
   }
 
   const nextNeedingIdx = findNextSeatIndex(
     state.seats,
     fromSeatIndex,
-    (s) => !s.folded && !s.sittingOut && !offer.receivedThisRound.includes(s.id),
+    (s) => needsUp(s) && !offer.receivedThisRound.includes(s.id),
   );
   const deck = [...state.deck];
   const nextCard = deck.pop();
@@ -2177,7 +2188,8 @@ function continueCardOfferAfterBet(state: TableState, fromSeatIndex: number): Ta
     return advancePhase({ ...state, cardOffer: null });
   }
   const offeredCard: Card = { ...nextCard, faceUp: true };
-  const mustTake = active.length <= 1;
+  const needingAnyCount = state.seats.filter(needsUp).length;
+  const mustTake = needingAnyCount <= 1;
 
   const next: TableState = {
     ...state,

@@ -306,6 +306,13 @@ export function PrivateRoomPanel({
         onCardOffer={(decision) =>
           void sendRoomAction(roomCode, { action: "card-offer", decision })
         }
+        onCardOfferBet={(action) =>
+          void sendRoomAction(roomCode, {
+            action: "card-offer-bet",
+            betChoice: action.type,
+            amount: action.type === "bet" ? action.amount : undefined,
+          })
+        }
         onPurchaseCard={(slotId) =>
           void sendRoomAction(roomCode, { action: "purchase-card", slotId })
         }

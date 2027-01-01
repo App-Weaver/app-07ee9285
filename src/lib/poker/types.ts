@@ -206,6 +206,8 @@ export interface CardOfferState {
   mustTake: boolean;
   receivedThisRound: string[];
   roundIndex: number;
+  step: "offer" | "recipient-bet" | "mini-betting";
+  recipientSeatIndex: number | null;
 }
 
 export interface PaidExtraPrompt {
@@ -218,7 +220,12 @@ export interface PaidExtraPrompt {
 
 export interface FlipToBeatState {
   targetHand: EvaluatedHand | null;
+  /** Seat index holding the highest visible hand, or -1 if the Ghost Seat holds the lead */
   targetSeatIndex: number | null;
+  step: "flip" | "betting";
+  /** Seat index (or -1 for Ghost Seat) who most recently flipped */
+  lastFlipperIndex: number;
+  betTriggerReason?: string;
   actedThisCycle: string[];
 }
 
@@ -309,6 +316,8 @@ export interface TableState {
   actionLog: string[];
   isDailyChallenge?: boolean;
   dailySeed?: string;
+  /** Local-only Practice Mode: human can pick any variant on every hand */
+  isPracticeMode?: boolean;
 }
 
 export interface MetaProgress {

@@ -6,6 +6,7 @@ import {
   BookOpen,
   Calendar,
   Coins,
+  FlaskConical,
   LogIn,
   SlidersHorizontal,
   Spade,
@@ -29,6 +30,7 @@ import {
 import {
   applyBetAction,
   applyCardOfferAction,
+  applyCardOfferRecipientBet,
   applyChooseFlipAction,
   applyCrossLineChoice,
   applyDrawAction,
@@ -63,7 +65,7 @@ import { PokerTable } from "./poker-table";
 import { PrivateRoomPanel } from "./private-room-panel";
 import { RulesViewer } from "./rules-drawer";
 
-type ActiveTab = "solo" | "daily" | "rooms" | "rules" | "leaderboard";
+type ActiveTab = "solo" | "practice" | "daily" | "rooms" | "rules" | "leaderboard";
 
 interface InitialUser {
   id: string;
@@ -101,6 +103,12 @@ export function HouseRulesPokerApp({
   const [soloState, setSoloState] = useState<TableState>(() =>
     createSoloTable(initialUser?.name || "Player", 1000, {
       cpuDifficulties: loadLocalCpuDifficulties(),
+    }),
+  );
+  const [practiceState, setPracticeState] = useState<TableState>(() =>
+    createSoloTable(initialUser?.name || "Player", 1000, {
+      cpuDifficulties: loadLocalCpuDifficulties(),
+      isPracticeMode: true,
     }),
   );
   const [dailyState, setDailyState] = useState<TableState>(() => {
@@ -199,12 +207,14 @@ export function HouseRulesPokerApp({
     };
   }, [displayName]);
 
-  const activeTable = tab === "daily" ? dailyState : soloState;
-  const setActiveTable = tab === "daily" ? setDailyState : setSoloState;
+  const activeTable =
+    tab === "daily" ? dailyState : tab === "practice" ? practiceState : soloState;
+  const setActiveTable =
+    tab === "daily" ? setDailyState : tab === "practice" ? setPracticeState : setSoloState;
 
-  // CPU step loop for whichever solo/daily table is currently active
+  // CPU step loop for whichever solo/practice/daily table is currently active
   useEffect(() => {
-    if (tab !== "solo" && tab !== "daily") return;
+    if (tab !== "solo" && tab !== "practice" && tab !== "daily") return;
     if (activeTable.stage !== "playing") return;
     const currentSeat = activeTable.seats[activeTable.currentTurnIndex];
     if (!currentSeat || !currentSeat.isCpu) return;
@@ -215,9 +225,9 @@ export function HouseRulesPokerApp({
     return () => window.clearTimeout(timer);
   }, [tab, activeTable, setActiveTable]);
 
-  // Record showdown results into auto-saved bankroll, MetaProgress, Postgres, and Hub Bridge
+  // Record showdown results into auto-saved bankroll, MetaProgress, Postgres, and Hub Bridge (skipped for Practice Mode)
   useEffect(() => {
-    if (tab !== "solo" && tab !== "daily") return;
+    if (tab !== "solo" && tab !== "practice" && tab !== "daily") return;
     if (activeTable.stage !== "showdown" || !activeTable.showdown) return;
     const handKey = `${tab}-${activeTable.handNumber}-${activeTable.variantId}`;
     if (lastRecordedHandRef.current === handKey) return;
@@ -242,6 +252,8 @@ export function HouseRulesPokerApp({
       } else {
         setComboStep(0);
       }
+
+      if (tab === "practice") return;
 
       setMeta((prev) => {
         const today = getLocalDateKey();
@@ -339,6 +351,10 @@ export function HouseRulesPokerApp({
         ...prev,
         seats: prev.seats.map((s) => (s.isHuman ? { ...s, name: newName } : s)),
       }));
+      setPracticeState((prev) => ({
+        ...prev,
+        seats: prev.seats.map((s) => (s.isHuman ? { ...s, name: newName } : s)),
+      }));
       setDailyState((prev) => ({
         ...prev,
         seats: prev.seats.map((s) => (s.isHuman ? { ...s, name: newName } : s)),
@@ -407,6 +423,31 @@ export function HouseRulesPokerApp({
     setActiveTable((prev) => applyCardOfferAction(prev, 0, decision));
   };
 
+  const handleCardOfferBet = (
+    action: { type: "pass" } | { type: "bet"; amount: number } | { type: "all-in" },
+  ) => {
+    if (action.type === "pass") {
+      playChipClick(0);
+    } else if (action.type === "all-in") {
+      playChipClick(5);
+      setShakeTrigger((n) => n + 1);
+    } else {
+      playChipClick(3);
+    }
+    setActiveTable((prev) => applyCardOfferRecipientBet(prev, 0, action));
+  };
+
+  const handleSwitchPracticeVariant = () => {
+    playCardFlip(1);
+    setPracticeState((prev) => ({
+      ...createSoloTable(displayName, 1000, {
+        cpuDifficulties,
+        isPracticeMode: true,
+      }),
+      handNumber: prev.handNumber + 1,
+    }));
+  };
+
   const handlePurchaseCard = (slotId: string) => {
     playChipClick(3);
     playCardFlip(2);
@@ -450,6 +491,9 @@ export function HouseRulesPokerApp({
     setCpuDifficulties(clamped);
     saveLocalCpuDifficulties(clamped);
     setSoloState(createSoloTable(displayName, meta.bankroll, { cpuDifficulties: clamped }));
+    setPracticeState(
+      createSoloTable(displayName, 1000, { cpuDifficulties: clamped, isPracticeMode: true }),
+    );
     playChipClick(2);
     setShowCpuSetup(false);
   };
@@ -475,6 +519,11 @@ export function HouseRulesPokerApp({
 
   const navItems: { id: ActiveTab; label: string; icon: React.ReactNode }[] = [
     { id: "solo", label: "Solo Table", icon: <Spade className="h-4 w-4" aria-hidden="true" /> },
+    {
+      id: "practice",
+      label: "Practice",
+      icon: <FlaskConical className="h-4 w-4" aria-hidden="true" />,
+    },
     { id: "daily", label: "Daily Seed", icon: <Calendar className="h-4 w-4" aria-hidden="true" /> },
     { id: "rooms", label: "Private Room", icon: <Users className="h-4 w-4" aria-hidden="true" /> },
     { id: "rules", label: "Rules", icon: <BookOpen className="h-4 w-4" aria-hidden="true" /> },
@@ -577,9 +626,9 @@ export function HouseRulesPokerApp({
 
       {/* Main Content */}
       <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 px-3 py-4 sm:px-4">
-        {(tab === "solo" || tab === "daily") && (
+        {(tab === "solo" || tab === "practice" || tab === "daily") && (
           <>
-            {tab === "solo" && (
+            {(tab === "solo" || tab === "practice") && (
               <section
                 aria-label="Local CPU table settings"
                 className="flex flex-col gap-2 rounded-2xl border border-emerald-700/50 bg-slate-950/80 px-4 py-2.5 text-xs"
@@ -587,12 +636,15 @@ export function HouseRulesPokerApp({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2 text-emerald-100">
                     <span className="font-extrabold text-amber-300">
-                      Local Table: {soloState.seats.length - 1} CPU
-                      {soloState.seats.length - 1 === 1 ? "" : "s"}
+                      {tab === "practice" ? "Practice Mode (Local Only)" : "Local Table"}:{" "}
+                      {activeTable.seats.length - 1} CPU
+                      {activeTable.seats.length - 1 === 1 ? "" : "s"}
                     </span>
                     <span className="text-slate-400">·</span>
                     <span className="text-slate-300">
-                      ${DEFAULT_ANTE} Ante · $5 Increments
+                      {tab === "practice"
+                        ? "Pick any game every hand · Does not affect bankroll or leaderboard"
+                        : `$${DEFAULT_ANTE} Ante · $5 Increments`}
                     </span>
                   </div>
                   <button
@@ -698,12 +750,16 @@ export function HouseRulesPokerApp({
               onFlipToBeat={handleFlipToBeat}
               onPaidExtra={handlePaidExtra}
               onCardOffer={handleCardOffer}
+              onCardOfferBet={handleCardOfferBet}
               onPurchaseCard={handlePurchaseCard}
               onHereYouGoDecision={handleHereYouGoDecision}
               onHereYouGoBet={handleHereYouGoBet}
               onCrossLineChoice={handleCrossLine}
               onNextHand={handleNextHand}
               onOpenRules={(vid) => setRulesModalVariantId(vid)}
+              onSwitchPracticeVariant={
+                tab === "practice" ? handleSwitchPracticeVariant : undefined
+              }
               onTurnTimeout={handleTimeout}
             />
           </>

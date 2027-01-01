@@ -21,6 +21,9 @@ interface BettingControlsProps {
   onFlipToBeat: () => void;
   onPaidExtra: (accept: boolean) => void;
   onCardOffer: (decision: "take" | "decline") => void;
+  onCardOfferBet: (
+    action: { type: "pass" } | { type: "bet"; amount: number } | { type: "all-in" },
+  ) => void;
   onPurchaseCard: (slotId: string) => void;
   onHereYouGoDecision: (
     decision: { type: "keep" } | { type: "give"; targetSeatIndex: number },
@@ -39,6 +42,7 @@ export function BettingControls({
   onFlipToBeat,
   onPaidExtra,
   onCardOffer,
+  onCardOfferBet,
   onPurchaseCard,
   onHereYouGoDecision,
   onHereYouGoBet,
@@ -81,6 +85,8 @@ export function BettingControls({
 
   const isBettingActive =
     phase?.type === "bet" ||
+    (phase?.type === "flip-to-beat" && state.flipToBeat?.step === "betting") ||
+    (phase?.type === "offer-up-card" && state.cardOffer?.step === "mini-betting") ||
     (phase?.type === "here-you-go" && state.hereYouGo?.step === "mini-betting");
 
   // Keyboard shortcuts for accessibility & power users (F Fold, C Check/Call, R Raise, A All-In)
@@ -174,9 +180,71 @@ export function BettingControls({
     );
   }
 
-  // 2. Do You Want This Card? Offer Prompt
-  if (phase.type === "offer-up-card" && state.cardOffer) {
+  // 2. Do You Want This Card? Offer Prompt & Voluntary Post-Receive Bet
+  if (phase.type === "offer-up-card" && state.cardOffer && state.cardOffer.step !== "mini-betting") {
     const offer = state.cardOffer;
+    if (offer.step === "recipient-bet") {
+      const minBet = Math.min(human.chips, state.ante * 2);
+      const chosenBet = Math.max(minBet, Math.min(human.chips, raiseAmount));
+      return (
+        <div
+          role="region"
+          aria-label="Voluntary bet after receiving card"
+          className="flex flex-col gap-2.5 rounded-2xl border-2 border-emerald-400 bg-slate-950/95 p-3.5 shadow-xl"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-extrabold tracking-wide text-emerald-300 uppercase">
+              You Received {formatCardShort(offer.card)} — Voluntary Bet or No Bet?
+            </span>
+            <span className="font-mono text-amber-300">Pot: ${state.pot}</span>
+          </div>
+          {human.chips > minBet && (
+            <div className="flex items-center gap-3 rounded-xl bg-slate-900 px-3 py-2">
+              <label htmlFor="offer-bet-slider" className="text-xs font-bold text-slate-300">
+                Bet Size
+              </label>
+              <input
+                id="offer-bet-slider"
+                type="range"
+                min={minBet}
+                max={human.chips}
+                step={CHIP_INCREMENT}
+                value={chosenBet}
+                onChange={(e) => setRaiseAmount(Number(e.target.value))}
+                className="h-2 flex-1 accent-amber-400"
+              />
+              <span className="min-w-[60px] text-right font-mono text-xs font-black text-amber-300">
+                ${chosenBet}
+              </span>
+            </div>
+          )}
+          <div className="grid grid-cols-3 gap-2">
+            <button
+              type="button"
+              onClick={() => onCardOfferBet({ type: "pass" })}
+              className="min-h-[48px] rounded-xl border border-slate-600 bg-slate-800 px-3 py-2 text-sm font-extrabold text-white transition-transform hover:bg-slate-700 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+            >
+              No Bet
+            </button>
+            <button
+              type="button"
+              onClick={() => onCardOfferBet({ type: "bet", amount: chosenBet })}
+              className="min-h-[48px] rounded-xl bg-amber-400 px-3 py-2 text-sm font-black text-slate-950 transition-transform hover:bg-amber-300 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+              Bet ${chosenBet}
+            </button>
+            <button
+              type="button"
+              onClick={() => onCardOfferBet({ type: "all-in" })}
+              className="min-h-[48px] rounded-xl bg-orange-500 px-3 py-2 text-sm font-black text-white transition-transform hover:bg-orange-400 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+              All-In (${human.chips})
+            </button>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div
         role="region"
@@ -412,9 +480,15 @@ export function BettingControls({
     );
   }
 
-  // 4. Nighttime Baseball / No Peeky Rafiki: Flip to Beat
-  if (phase.type === "flip-to-beat") {
+  // 4. Nighttime Baseball & Extended: Flip to Beat
+  if (phase.type === "flip-to-beat" && state.flipToBeat?.step !== "betting") {
     const target = state.flipToBeat?.targetHand;
+    const leaderLabel =
+      state.flipToBeat?.targetSeatIndex === -1
+        ? "Ghost Seat"
+        : state.flipToBeat?.targetSeatIndex !== null && state.flipToBeat?.targetSeatIndex !== undefined
+          ? state.seats[state.flipToBeat.targetSeatIndex]?.name
+          : null;
     return (
       <div
         role="region"
@@ -423,8 +497,8 @@ export function BettingControls({
       >
         <p className="text-center text-xs font-semibold text-emerald-100">
           {target
-            ? `Board to beat: ${target.description}. Flip a card to beat it!`
-            : "You lead this round — flip your first card face up."}
+            ? `Board to beat${leaderLabel ? ` (${leaderLabel})` : ""}: ${target.description}. Flip blind until you beat it!`
+            : "You lead this hand — flip your first blind card face up to trigger betting."}
         </p>
         <button
           type="button"

@@ -136,6 +136,7 @@ export function createSoloTable(
     isDailyChallenge?: boolean;
     dailySeed?: string;
     cpuDifficulties?: CpuDifficulty[];
+    isPracticeMode?: boolean;
   },
 ): TableState {
   const humanChips = roundToChipIncrement(Math.max(200, Math.min(bankroll, 2500)));
@@ -228,6 +229,7 @@ export function createSoloTable(
     actionLog: [`Table opened with ${seats.length} seats (You + ${cpuSeats.length} CPUs, $${DEFAULT_ANTE} ante).`],
     isDailyChallenge: options?.isDailyChallenge,
     dailySeed: options?.dailySeed,
+    isPracticeMode: options?.isPracticeMode,
   };
 }
 
@@ -665,6 +667,8 @@ export function advancePhase(state: TableState): TableState {
         flipToBeat: {
           targetHand: null,
           targetSeatIndex: null,
+          step: "flip",
+          lastFlipperIndex: current.dealerIndex,
           actedThisCycle: [],
         },
         turnDeadlineMs: Date.now() + TURN_TIMER_MS,
@@ -699,6 +703,8 @@ export function advancePhase(state: TableState): TableState {
           mustTake,
           receivedThisRound: [],
           roundIndex: step.upCardRound ?? 1,
+          step: "offer",
+          recipientSeatIndex: null,
         },
         turnDeadlineMs: Date.now() + TURN_TIMER_MS,
       };
@@ -957,6 +963,21 @@ export function applyBetAction(state: TableState, seatIndex: number, action: Bet
   );
 
   if (remainingToAct.length === 0) {
+    if (next.flipToBeat?.step === "betting") {
+      return advanceFlipToBeatAfterBetting(next);
+    }
+    if (next.cardOffer?.step === "mini-betting") {
+      return continueCardOfferAfterBet(
+        {
+          ...next,
+          currentBet: 0,
+          minRaise: next.ante * 2,
+          openedThisRound: false,
+          seats: next.seats.map((s) => ({ ...s, currentBet: 0, hasActedThisRound: false })),
+        },
+        next.cardOffer.recipientSeatIndex ?? seatIndex,
+      );
+    }
     if (next.hereYouGo?.step === "mini-betting") {
       return setupNextHereYouGoPick(
         {
@@ -985,6 +1006,21 @@ export function applyBetAction(state: TableState, seatIndex: number, action: Bet
   );
 
   if (nextActor === -1) {
+    if (next.flipToBeat?.step === "betting") {
+      return advanceFlipToBeatAfterBetting(next);
+    }
+    if (next.cardOffer?.step === "mini-betting") {
+      return continueCardOfferAfterBet(
+        {
+          ...next,
+          currentBet: 0,
+          minRaise: next.ante * 2,
+          openedThisRound: false,
+          seats: next.seats.map((s) => ({ ...s, currentBet: 0, hasActedThisRound: false })),
+        },
+        next.cardOffer.recipientSeatIndex ?? seatIndex,
+      );
+    }
     if (next.hereYouGo?.step === "mini-betting") {
       return setupNextHereYouGoPick(
         {
@@ -1099,7 +1135,12 @@ export function applyFlipToBeatAction(
   seatIndex: number,
   cardId?: string,
 ): TableState {
-  if (state.stage !== "playing" || state.currentTurnIndex !== seatIndex || state.paidExtraPrompt) {
+  if (
+    state.stage !== "playing" ||
+    state.currentTurnIndex !== seatIndex ||
+    state.paidExtraPrompt ||
+    state.flipToBeat?.step === "betting"
+  ) {
     return state;
   }
   const variant = getVariantById(state.variantId);
@@ -1107,7 +1148,16 @@ export function applyFlipToBeatAction(
   const actor = seats[seatIndex];
   const downCards = actor.cards.filter((c) => !c.faceUp);
   if (downCards.length === 0) {
-    return finishFlipTurn(state, seatIndex);
+    return advanceFlipToBeatAfterBetting({
+      ...state,
+      flipToBeat: {
+        targetHand: state.flipToBeat?.targetHand ?? null,
+        targetSeatIndex: state.flipToBeat?.targetSeatIndex ?? null,
+        step: "flip",
+        lastFlipperIndex: seatIndex,
+        actedThisCycle: state.flipToBeat?.actedThisCycle ?? [],
+      },
+    });
   }
 
   const chosen =
@@ -1118,9 +1168,11 @@ export function applyFlipToBeatAction(
 
   const visibleCards = actor.cards.filter((c) => c.faceUp);
   const visibleEval = evaluateBestHand(visibleCards, variant.wildCards.ranks);
-  const ftb = state.flipToBeat ?? {
+  const ftb: NonNullable<TableState["flipToBeat"]> = state.flipToBeat ?? {
     targetHand: null,
     targetSeatIndex: null,
+    step: "flip",
+    lastFlipperIndex: state.dealerIndex,
     actedThisCycle: [],
   };
 
@@ -1131,7 +1183,7 @@ export function applyFlipToBeatAction(
     "polite",
   );
 
-  // Check paid extra action (4 in Nighttime Baseball!)
+  // Check paid extra action if configured on variant
   const extraRule = variant.paidExtraActions.find((r) => r.triggerRank === chosen.rank);
   if (extraRule && next.deck.length > 0 && actor.chips >= state.ante * extraRule.costMultiplierOfAnte) {
     const cost = state.ante * extraRule.costMultiplierOfAnte;
@@ -1189,13 +1241,119 @@ export function applyPaidExtraAction(
 
   const visibleCards = next.seats[seatIndex].cards.filter((c) => c.faceUp);
   const visibleEval = evaluateBestHand(visibleCards, variant.wildCards.ranks);
-  const ftb = next.flipToBeat ?? {
+  const ftb: NonNullable<TableState["flipToBeat"]> = next.flipToBeat ?? {
     targetHand: null,
     targetSeatIndex: null,
+    step: "flip",
+    lastFlipperIndex: next.dealerIndex,
     actedThisCycle: [],
   };
 
   return continueAfterFlip(next, seatIndex, visibleEval, ftb);
+}
+
+/**
+ * Finds the highest visible active player who is eligible to bet (used when bet reverts to highest hand).
+ */
+function findHighestVisibleBettingSeat(state: TableState, preferredSeatIndex: number | null): number {
+  const isBettable = (s: SeatState | undefined) =>
+    Boolean(s && !s.folded && !s.sittingOut && !s.allIn && s.chips > 0);
+
+  if (preferredSeatIndex !== null && preferredSeatIndex >= 0 && isBettable(state.seats[preferredSeatIndex])) {
+    return preferredSeatIndex;
+  }
+
+  const variant = getVariantById(state.variantId);
+  const candidates = state.seats.filter((s) => isBettable(s));
+  if (candidates.length === 0) return -1;
+
+  let bestSeat = candidates[0];
+  let bestEval: EvaluatedHand | null = null;
+  for (const s of candidates) {
+    const vis = s.cards.filter((c) => c.faceUp);
+    if (vis.length === 0) continue;
+    const ev = evaluateBestHand(vis, variant.wildCards.ranks);
+    if (!bestEval || compareHands(ev, bestEval) > 0) {
+      bestEval = ev;
+      bestSeat = s;
+    }
+  }
+  return bestSeat.seatIndex;
+}
+
+/**
+ * Builds the exact Nighttime Baseball flip rotation:
+ * Player 1 (left of dealer), Player 2, ..., Dealer, then Ghost (-1) if enabled, then back to Player 1.
+ */
+function getFlipRotationOrder(state: TableState): number[] {
+  const n = state.seats.length;
+  const order: number[] = [];
+  for (let step = 1; step <= n; step++) {
+    order.push((state.dealerIndex + step) % n);
+  }
+  if (state.ghostSeat?.enabled) {
+    order.push(-1);
+  }
+  return order;
+}
+
+function startFlipToBeatBetting(
+  state: TableState,
+  lastFlipperIndex: number,
+  betStarterIndex: number,
+  targetHand: EvaluatedHand | null,
+  targetSeatIndex: number | null,
+  reason: string,
+): TableState {
+  const resetSeats = state.seats.map((s) => ({
+    ...s,
+    currentBet: 0,
+    hasActedThisRound: false,
+  }));
+
+  const baseState: TableState = {
+    ...state,
+    seats: resetSeats,
+    currentBet: 0,
+    minRaise: state.ante * 2,
+    openedThisRound: false,
+    flipToBeat: {
+      targetHand,
+      targetSeatIndex,
+      step: "betting",
+      lastFlipperIndex,
+      betTriggerReason: reason,
+      actedThisCycle: state.flipToBeat?.actedThisCycle ?? [],
+    },
+  };
+
+  const eligible = getBettingEligibleSeats(resetSeats);
+  if (eligible.length <= 1) {
+    return advanceFlipToBeatAfterBetting(pushAnnouncement(baseState, reason, "polite"));
+  }
+
+  const starter =
+    betStarterIndex >= 0 &&
+    !resetSeats[betStarterIndex]?.folded &&
+    !resetSeats[betStarterIndex]?.sittingOut &&
+    !resetSeats[betStarterIndex]?.allIn &&
+    (resetSeats[betStarterIndex]?.chips ?? 0) > 0
+      ? betStarterIndex
+      : findHighestVisibleBettingSeat(baseState, targetSeatIndex);
+
+  if (starter === -1) {
+    return advanceFlipToBeatAfterBetting(baseState);
+  }
+
+  return pushAnnouncement(
+    {
+      ...baseState,
+      currentTurnIndex: starter,
+      turnDeadlineMs: Date.now() + TURN_TIMER_MS,
+    },
+    reason,
+    "polite",
+  );
 }
 
 function continueAfterFlip(
@@ -1207,68 +1365,220 @@ function continueAfterFlip(
   const actor = state.seats[seatIndex];
   const remainingDown = actor.cards.filter((c) => !c.faceUp).length;
 
-  // First player in cycle sets the target with 1 flip
+  // First player sets the leading visible hand with 1 flip -> betting round starts with them
   if (!ftb.targetHand) {
-    const updated: TableState = {
-      ...state,
-      flipToBeat: {
-        targetHand: visibleEval,
-        targetSeatIndex: seatIndex,
-        actedThisCycle: [...ftb.actedThisCycle, actor.id],
-      },
-    };
-    return finishFlipTurn(updated, seatIndex);
+    return startFlipToBeatBetting(
+      state,
+      seatIndex,
+      seatIndex,
+      visibleEval,
+      seatIndex,
+      `${actor.name} set the leading hand (${visibleEval.description}) — betting round!`,
+    );
   }
 
-  // Subsequent players beat the target OR run out of face-down cards
-  if (compareHands(visibleEval, ftb.targetHand) > 0 || remainingDown === 0) {
-    const beatIt = compareHands(visibleEval, ftb.targetHand) > 0;
-    const updated: TableState = {
-      ...state,
-      flipToBeat: {
-        targetHand: beatIt ? visibleEval : ftb.targetHand,
-        targetSeatIndex: beatIt ? seatIndex : ftb.targetSeatIndex,
-        actedThisCycle: [...ftb.actedThisCycle, actor.id],
-      },
-    };
-    return finishFlipTurn(updated, seatIndex);
+  // Subsequent player beat the previous highest visible hand -> betting round starts with them!
+  if (compareHands(visibleEval, ftb.targetHand) > 0) {
+    return startFlipToBeatBetting(
+      state,
+      seatIndex,
+      seatIndex,
+      visibleEval,
+      seatIndex,
+      `${actor.name} beat the previous hand with ${visibleEval.description} — betting round!`,
+    );
   }
 
-  // Still needs to flip again to beat the leading board
+  // Subsequent player ran out of cards without beating the leading hand -> bet reverts to highest hand!
+  if (remainingDown === 0) {
+    const revertStarter = findHighestVisibleBettingSeat(state, ftb.targetSeatIndex);
+    const leaderName =
+      ftb.targetSeatIndex === -1
+        ? "Ghost Seat (highest active player bets)"
+        : ftb.targetSeatIndex !== null && state.seats[ftb.targetSeatIndex]
+          ? state.seats[ftb.targetSeatIndex].name
+          : "highest hand";
+    return startFlipToBeatBetting(
+      state,
+      seatIndex,
+      revertStarter,
+      ftb.targetHand,
+      ftb.targetSeatIndex,
+      `${actor.name} could not beat the leading hand — bet reverts to ${leaderName}!`,
+    );
+  }
+
+  // Still needs to flip again to beat the leading hand
   return {
     ...state,
+    flipToBeat: {
+      ...ftb,
+      step: "flip",
+    },
     turnDeadlineMs: Date.now() + TURN_TIMER_MS,
   };
 }
 
-function finishFlipTurn(state: TableState, seatIndex: number): TableState {
-  const actedSet = new Set(state.flipToBeat?.actedThisCycle ?? []);
-  actedSet.add(state.seats[seatIndex].id);
+function runGhostFlipTurn(state: TableState): TableState {
+  if (!state.ghostSeat?.enabled || !state.flipToBeat) {
+    return resolveShowdown(state);
+  }
+  const variant = getVariantById(state.variantId);
+  const ghostCards = state.ghostSeat.cards.map((c) => ({ ...c }));
+  const flippedNow: string[] = [];
+  let ghostEval: EvaluatedHand | null = null;
+  let beatTarget = false;
 
-  const nextActor = findNextSeatIndex(
-    state.seats,
-    seatIndex,
-    (s) =>
-      !s.folded &&
-      !s.sittingOut &&
-      !actedSet.has(s.id) &&
-      s.cards.some((c) => !c.faceUp),
-  );
-
-  if (nextActor === -1) {
-    return advancePhase(state);
+  for (const card of ghostCards) {
+    if (card.faceUp) continue;
+    card.faceUp = true;
+    card.noPeek = false;
+    flippedNow.push(formatCardShort(card));
+    const vis = ghostCards.filter((c) => c.faceUp);
+    ghostEval = evaluateBestHand(vis, variant.wildCards.ranks);
+    if (!state.flipToBeat.targetHand || compareHands(ghostEval, state.flipToBeat.targetHand) > 0) {
+      beatTarget = true;
+      break;
+    }
   }
 
-  return {
+  const nextState: TableState = {
     ...state,
-    flipToBeat: {
-      targetHand: state.flipToBeat?.targetHand ?? null,
-      targetSeatIndex: state.flipToBeat?.targetSeatIndex ?? null,
-      actedThisCycle: Array.from(actedSet),
+    ghostSeat: {
+      ...state.ghostSeat,
+      cards: ghostCards,
     },
-    currentTurnIndex: nextActor,
-    turnDeadlineMs: Date.now() + TURN_TIMER_MS,
   };
+
+  if (flippedNow.length === 0) {
+    return advanceFlipToBeatAfterBetting({
+      ...nextState,
+      flipToBeat: {
+        ...state.flipToBeat,
+        lastFlipperIndex: -1,
+      },
+    });
+  }
+
+  if (beatTarget && ghostEval) {
+    const betStarter = findHighestVisibleBettingSeat(nextState, null);
+    return startFlipToBeatBetting(
+      nextState,
+      -1,
+      betStarter,
+      ghostEval,
+      -1,
+      `Ghost Seat flipped ${flippedNow.join(", ")} (${ghostEval.description}) and beat the table — betting round!`,
+    );
+  }
+
+  const revertStarter = findHighestVisibleBettingSeat(nextState, state.flipToBeat.targetSeatIndex);
+  const leaderName =
+    state.flipToBeat.targetSeatIndex !== null &&
+    state.flipToBeat.targetSeatIndex >= 0 &&
+    nextState.seats[state.flipToBeat.targetSeatIndex]
+      ? nextState.seats[state.flipToBeat.targetSeatIndex].name
+      : "highest hand";
+  return startFlipToBeatBetting(
+    nextState,
+    -1,
+    revertStarter,
+    state.flipToBeat.targetHand,
+    state.flipToBeat.targetSeatIndex,
+    `Ghost Seat flipped ${flippedNow.join(", ")} and could not beat the lead — bet reverts to ${leaderName}!`,
+  );
+}
+
+function advanceFlipToBeatAfterBetting(state: TableState): TableState {
+  const variant = getVariantById(state.variantId);
+  const active = getActiveSeats(state.seats);
+  if (active.length === 0 || (active.length <= 1 && !variant.ghostSeat?.enabled)) {
+    return resolveShowdown(state);
+  }
+
+  const ftb = state.flipToBeat;
+  if (!ftb) return resolveShowdown(state);
+
+  const resetState: TableState = {
+    ...state,
+    currentBet: 0,
+    minRaise: state.ante * 2,
+    openedThisRound: false,
+    seats: state.seats.map((s) => ({ ...s, currentBet: 0, hasActedThisRound: false })),
+  };
+
+  // If the current leader folded during the betting round, recompute the highest visible remaining hand
+  let targetHand = ftb.targetHand;
+  let targetSeatIndex = ftb.targetSeatIndex;
+  if (
+    targetSeatIndex !== null &&
+    targetSeatIndex >= 0 &&
+    (resetState.seats[targetSeatIndex]?.folded || resetState.seats[targetSeatIndex]?.sittingOut)
+  ) {
+    targetHand = null;
+    targetSeatIndex = null;
+    for (const s of active) {
+      const vis = s.cards.filter((c) => c.faceUp);
+      if (vis.length === 0) continue;
+      const ev = evaluateBestHand(vis, variant.wildCards.ranks);
+      if (!targetHand || compareHands(ev, targetHand) > 0) {
+        targetHand = ev;
+        targetSeatIndex = s.seatIndex;
+      }
+    }
+    if (resetState.ghostSeat?.enabled) {
+      const gVis = resetState.ghostSeat.cards.filter((c) => c.faceUp);
+      if (gVis.length > 0) {
+        const gEv = evaluateBestHand(gVis, variant.wildCards.ranks);
+        if (!targetHand || compareHands(gEv, targetHand) > 0) {
+          targetHand = gEv;
+          targetSeatIndex = -1;
+        }
+      }
+    }
+  }
+
+  const order = getFlipRotationOrder(resetState);
+  const lastPos = order.indexOf(ftb.lastFlipperIndex);
+  const startPos = lastPos >= 0 ? lastPos : order.length - 1;
+
+  // Find the next participant in rotation (Player 1, 2, ..., Dealer, Ghost, back to Player 1)
+  // who is NOT already the current leading hand and still has face-down cards to flip.
+  for (let step = 1; step <= order.length; step++) {
+    const candidate = order[(startPos + step) % order.length];
+    if (candidate === targetSeatIndex) continue;
+    if (candidate === -1) {
+      if (resetState.ghostSeat?.enabled && resetState.ghostSeat.cards.some((c) => !c.faceUp)) {
+        return runGhostFlipTurn({
+          ...resetState,
+          flipToBeat: {
+            ...ftb,
+            targetHand,
+            targetSeatIndex,
+            step: "flip",
+          },
+        });
+      }
+    } else {
+      const seat = resetState.seats[candidate];
+      if (seat && !seat.folded && !seat.sittingOut && seat.cards.some((c) => !c.faceUp)) {
+        return {
+          ...resetState,
+          currentTurnIndex: candidate,
+          flipToBeat: {
+            ...ftb,
+            targetHand,
+            targetSeatIndex,
+            step: "flip",
+          },
+          turnDeadlineMs: Date.now() + TURN_TIMER_MS,
+        };
+      }
+    }
+  }
+
+  // Nobody else has unflipped cards left to challenge the leader -> Showdown!
+  return resolveShowdown(resetState);
 }
 
 /**
@@ -1280,7 +1590,7 @@ export function applyCardOfferAction(
   decision: "take" | "decline",
 ): TableState {
   const offer = state.cardOffer;
-  if (!offer || offer.offeredToSeatIndex !== seatIndex) return state;
+  if (!offer || offer.step !== "offer" || offer.offeredToSeatIndex !== seatIndex) return state;
 
   const actualDecision = offer.mustTake ? "take" : decision;
   const seats = state.seats.map((s) => ({ ...s, cards: [...s.cards] }));
@@ -1291,53 +1601,43 @@ export function applyCardOfferAction(
     actor.lastAction = `Took ${formatCardShort(offer.card)}`;
     const received = [...offer.receivedThisRound, actor.id];
 
-    let next = pushAnnouncement(
-      { ...state, seats },
-      `${actor.name} took ${formatCardShort(offer.card)} face up.`,
-      "polite",
-    );
-
-    const needingSeats = next.seats.filter(
-      (s) => !s.folded && !s.sittingOut && !received.includes(s.id),
-    );
-    if (needingSeats.length === 0) {
-      return advancePhase({ ...next, cardOffer: null });
-    }
-
-    // Restart offers at the next player needing a face-up card; declines reset to 0
-    const nextNeedingIdx = findNextSeatIndex(
-      next.seats,
-      seatIndex,
-      (s) => !s.folded && !s.sittingOut && !received.includes(s.id),
-    );
-    const deck = [...next.deck];
-    const nextCard = deck.pop();
-    if (!nextCard || nextNeedingIdx === -1) {
-      return advancePhase({ ...next, cardOffer: null });
-    }
-    const offeredCard: Card = { ...nextCard, faceUp: true };
-    const mustTake = needingSeats.length <= 1;
-
-    next = {
-      ...next,
-      deck,
-      currentTurnIndex: nextNeedingIdx,
+    const updatedState: TableState = {
+      ...state,
+      seats,
       cardOffer: {
-        card: offeredCard,
-        offeredToSeatIndex: nextNeedingIdx,
-        declines: 0,
-        maxDeclines: offer.maxDeclines,
-        mustTake,
+        ...offer,
         receivedThisRound: received,
-        roundIndex: offer.roundIndex,
+        recipientSeatIndex: seatIndex,
       },
-      turnDeadlineMs: Date.now() + TURN_TIMER_MS,
     };
 
-    return pushAnnouncement(
-      next,
-      `Dealer offers ${formatCardShort(offeredCard)} to ${next.seats[nextNeedingIdx].name}.`,
-      "polite",
+    // Voluntary bet occurs immediately after a player receives a card!
+    const eligible = getBettingEligibleSeats(seats);
+    if (!actor.allIn && actor.chips > 0 && eligible.length > 1) {
+      return pushAnnouncement(
+        {
+          ...updatedState,
+          currentTurnIndex: seatIndex,
+          cardOffer: {
+            ...offer,
+            receivedThisRound: received,
+            step: "recipient-bet",
+            recipientSeatIndex: seatIndex,
+          },
+          turnDeadlineMs: Date.now() + TURN_TIMER_MS,
+        },
+        `${actor.name} took ${formatCardShort(offer.card)} face up — voluntary bet or no bet?`,
+        "polite",
+      );
+    }
+
+    return continueCardOfferAfterBet(
+      pushAnnouncement(
+        updatedState,
+        `${actor.name} took ${formatCardShort(offer.card)} face up.`,
+        "polite",
+      ),
+      seatIndex,
     );
   }
 
@@ -1364,6 +1664,7 @@ export function applyCardOfferAction(
       offeredToSeatIndex: nextNeedingIdx,
       declines: nextDeclines,
       mustTake,
+      step: "offer",
     },
     turnDeadlineMs: Date.now() + TURN_TIMER_MS,
   };
@@ -1375,6 +1676,164 @@ export function applyCardOfferAction(
   );
 
   return next;
+}
+
+/**
+ * Do You Want This Card?: Voluntary bet decision immediately after receiving a card.
+ */
+export function applyCardOfferRecipientBet(
+  state: TableState,
+  seatIndex: number,
+  action: { type: "pass" } | { type: "bet"; amount: number } | { type: "all-in" },
+): TableState {
+  const offer = state.cardOffer;
+  if (
+    state.stage !== "playing" ||
+    !offer ||
+    offer.step !== "recipient-bet" ||
+    state.currentTurnIndex !== seatIndex
+  ) {
+    return state;
+  }
+
+  if (action.type === "pass") {
+    const seats = state.seats.map((s) =>
+      s.seatIndex === seatIndex ? { ...s, lastAction: "No Bet" } : s,
+    );
+    const next = pushAnnouncement(
+      { ...state, seats },
+      `${seats[seatIndex].name} chose not to bet.`,
+      "polite",
+    );
+    return continueCardOfferAfterBet(next, seatIndex);
+  }
+
+  // Recipient places a voluntary bet -> run a mini-betting round around the table
+  const seats = state.seats.map((s) => ({
+    ...s,
+    currentBet: 0,
+    hasActedThisRound: false,
+  }));
+  const actor = seats[seatIndex];
+  const minBet = Math.min(actor.chips, state.ante * 2);
+  const requested =
+    action.type === "all-in"
+      ? actor.chips
+      : Math.min(actor.chips, Math.max(minBet, roundToChipIncrement(action.amount)));
+  actor.chips -= requested;
+  actor.currentBet = requested;
+  actor.totalContribution += requested;
+  actor.hasActedThisRound = true;
+  if (actor.chips === 0) {
+    actor.allIn = true;
+    actor.lastAction = `All-In ($${requested})`;
+  } else {
+    actor.lastAction = `Bet $${requested}`;
+  }
+
+  const newPot = state.pot + requested;
+  const sidePots = computeSidePots(seats, newPot);
+
+  const nextActor = findNextSeatIndex(
+    seats,
+    seatIndex,
+    (s) => !s.folded && !s.sittingOut && !s.allIn && s.chips > 0 && !s.hasActedThisRound,
+  );
+
+  let next: TableState = {
+    ...state,
+    seats,
+    pot: newPot,
+    sidePots,
+    currentBet: requested,
+    minRaise: Math.max(state.ante * 2, requested),
+    openedThisRound: true,
+    cardOffer: {
+      ...offer,
+      step: "mini-betting",
+    },
+  };
+
+  next = pushAnnouncement(
+    next,
+    actor.allIn
+      ? `${actor.name} pushed ALL-IN for $${requested} after receiving a card!`
+      : `${actor.name} voluntarily bet $${requested} after receiving a card!`,
+    actor.allIn ? "assertive" : "polite",
+  );
+
+  if (nextActor === -1) {
+    return continueCardOfferAfterBet(
+      {
+        ...next,
+        currentBet: 0,
+        minRaise: next.ante * 2,
+        openedThisRound: false,
+        seats: next.seats.map((s) => ({ ...s, currentBet: 0, hasActedThisRound: false })),
+      },
+      seatIndex,
+    );
+  }
+
+  return {
+    ...next,
+    currentTurnIndex: nextActor,
+    turnDeadlineMs: Date.now() + TURN_TIMER_MS,
+  };
+}
+
+function continueCardOfferAfterBet(state: TableState, fromSeatIndex: number): TableState {
+  const offer = state.cardOffer;
+  if (!offer) return advancePhase(state);
+
+  const active = getActiveSeats(state.seats);
+  if (active.length <= 1) {
+    return resolveShowdown({ ...state, cardOffer: null });
+  }
+
+  const needingSeats = state.seats.filter(
+    (s) => !s.folded && !s.sittingOut && !offer.receivedThisRound.includes(s.id),
+  );
+  if (needingSeats.length === 0) {
+    return advancePhase({ ...state, cardOffer: null });
+  }
+
+  const nextNeedingIdx = findNextSeatIndex(
+    state.seats,
+    fromSeatIndex,
+    (s) => !s.folded && !s.sittingOut && !offer.receivedThisRound.includes(s.id),
+  );
+  const deck = [...state.deck];
+  const nextCard = deck.pop();
+  if (!nextCard || nextNeedingIdx === -1) {
+    return advancePhase({ ...state, cardOffer: null });
+  }
+  const offeredCard: Card = { ...nextCard, faceUp: true };
+  const mustTake = needingSeats.length <= 1;
+
+  const next: TableState = {
+    ...state,
+    deck,
+    currentTurnIndex: nextNeedingIdx,
+    cardOffer: {
+      card: offeredCard,
+      offeredToSeatIndex: nextNeedingIdx,
+      declines: 0,
+      maxDeclines: offer.maxDeclines,
+      mustTake,
+      receivedThisRound: offer.receivedThisRound,
+      roundIndex: offer.roundIndex,
+      step: "offer",
+      recipientSeatIndex: null,
+    },
+    turnDeadlineMs: Date.now() + TURN_TIMER_MS,
+  };
+
+  return pushAnnouncement(
+    next,
+    `Dealer offers ${formatCardShort(offeredCard)} to ${next.seats[nextNeedingIdx].name}.`,
+    "polite",
+  );
 }
 
 /**
@@ -1748,6 +2207,15 @@ export function handleTurnTimeout(state: TableState): TableState {
     return down ? applyChooseFlipAction(ann, idx, down.id) : advancePhase(ann);
   }
   if (phase.type === "flip-to-beat") {
+    if (state.flipToBeat?.step === "betting") {
+      const toCall = Math.max(0, state.currentBet - actor.currentBet);
+      const ann = pushAnnouncement(
+        state,
+        `Turn timer expired for ${actor.name} — auto-${toCall === 0 ? "checked" : "folded"}.`,
+        "assertive",
+      );
+      return applyBetAction(ann, idx, toCall === 0 ? { type: "check" } : { type: "fold" });
+    }
     const ann = pushAnnouncement(
       state,
       `Turn timer expired for ${actor.name} — auto-flipped a card.`,
@@ -1755,13 +2223,30 @@ export function handleTurnTimeout(state: TableState): TableState {
     );
     return applyFlipToBeatAction(ann, idx);
   }
-  if (phase.type === "offer-up-card") {
+  if (phase.type === "offer-up-card" && state.cardOffer) {
+    if (state.cardOffer.step === "recipient-bet") {
+      const ann = pushAnnouncement(
+        state,
+        `Turn timer expired for ${actor.name} — auto-passed bet.`,
+        "assertive",
+      );
+      return applyCardOfferRecipientBet(ann, idx, { type: "pass" });
+    }
+    if (state.cardOffer.step === "mini-betting") {
+      const toCall = Math.max(0, state.currentBet - actor.currentBet);
+      const ann = pushAnnouncement(
+        state,
+        `Turn timer expired for ${actor.name} — auto-${toCall === 0 ? "checked" : "folded"}.`,
+        "assertive",
+      );
+      return applyBetAction(ann, idx, toCall === 0 ? { type: "check" } : { type: "fold" });
+    }
     const ann = pushAnnouncement(
       state,
-      `Turn timer expired for ${actor.name} — auto-${state.cardOffer?.mustTake ? "took" : "declined"} offered card.`,
+      `Turn timer expired for ${actor.name} — auto-${state.cardOffer.mustTake ? "took" : "declined"} offered card.`,
       "assertive",
     );
-    return applyCardOfferAction(ann, idx, state.cardOffer?.mustTake ? "take" : "decline");
+    return applyCardOfferAction(ann, idx, state.cardOffer.mustTake ? "take" : "decline");
   }
   if (phase.type === "purchase-market" && state.purchaseMarket) {
     const cheapest = state.purchaseMarket.slots[0];
@@ -2307,6 +2792,14 @@ export function startNextHand(state: TableState): TableState {
     return selectDealerVariant(nextState, dailyVariant);
   }
 
+  if (state.isPracticeMode) {
+    return pushAnnouncement(
+      nextState,
+      `Practice Hand #${nextHandNumber}: Choose any variant to play!`,
+      "polite",
+    );
+  }
+
   // If a CPU is the new dealer, pick a playable variant automatically
   if (nextState.seats[nextDealer].isCpu) {
     const pick = PLAYABLE_VARIANTS[Math.floor(Math.random() * PLAYABLE_VARIANTS.length)];
@@ -2360,10 +2853,72 @@ export function runCpuStep(state: TableState): TableState {
   }
 
   if (phase.type === "flip-to-beat") {
+    if (state.flipToBeat?.step === "betting") {
+      // Standard betting decision using only visible/known cards
+      const knownCards = seat.cards.filter((c) => !c.noPeek);
+      const evalHand = evaluateBestHand(knownCards, variant.wildCards.ranks);
+      const strength = Math.min(1, evalHand.category / 5 + (evalHand.score[1] ?? 7) / 40);
+      const toCall = Math.max(0, state.currentBet - seat.currentBet);
+      const roll = Math.random();
+      const foldResistance = variant.ghostSeat?.enabled ? 0.15 : 0;
+
+      if (toCall === 0) {
+        if (strength > persona.tightness + 0.18 || roll < persona.bluffRate * 0.8) {
+          const betSize = Math.min(
+            seat.chips,
+            roundToChipIncrement(
+              Math.max(state.ante * 2, Math.round(state.pot * (0.3 + persona.aggression * 0.35))),
+            ),
+          );
+          if (betSize >= seat.chips) {
+            return applyBetAction(state, idx, { type: "all-in" });
+          }
+          return applyBetAction(state, idx, { type: "raise", amount: seat.currentBet + betSize });
+        }
+        return applyBetAction(state, idx, { type: "check" });
+      }
+      const potOdds = toCall / Math.max(1, state.pot + toCall);
+      if (strength + foldResistance < potOdds * persona.tightness && roll > persona.bluffRate) {
+        return applyBetAction(state, idx, { type: "fold" });
+      }
+      return applyBetAction(state, idx, { type: "call" });
+    }
     return applyFlipToBeatAction(state, idx);
   }
 
   if (phase.type === "offer-up-card" && state.cardOffer) {
+    if (state.cardOffer.step === "recipient-bet") {
+      const evalHand = evaluateBestHand(seat.cards, variant.wildCards.ranks);
+      const strength = Math.min(1, evalHand.category / 5 + (evalHand.score[1] ?? 7) / 40);
+      const roll = Math.random();
+      if (
+        seat.chips >= state.ante * 2 &&
+        (strength > persona.tightness + 0.18 || roll < persona.bluffRate * 0.7)
+      ) {
+        const betSize = Math.min(
+          seat.chips,
+          roundToChipIncrement(
+            Math.max(state.ante * 2, Math.round(state.pot * (0.3 + persona.aggression * 0.35))),
+          ),
+        );
+        if (betSize >= seat.chips) {
+          return applyCardOfferRecipientBet(state, idx, { type: "all-in" });
+        }
+        return applyCardOfferRecipientBet(state, idx, { type: "bet", amount: betSize });
+      }
+      return applyCardOfferRecipientBet(state, idx, { type: "pass" });
+    }
+    if (state.cardOffer.step === "mini-betting") {
+      const evalHand = evaluateBestHand(seat.cards, variant.wildCards.ranks);
+      const strength = Math.min(1, evalHand.category / 5 + (evalHand.score[1] ?? 7) / 40);
+      const toCall = Math.max(0, state.currentBet - seat.currentBet);
+      const potOdds = toCall / Math.max(1, state.pot + toCall);
+      if (toCall === 0) return applyBetAction(state, idx, { type: "check" });
+      if (strength < potOdds * persona.tightness && Math.random() > persona.bluffRate) {
+        return applyBetAction(state, idx, { type: "fold" });
+      }
+      return applyBetAction(state, idx, { type: "call" });
+    }
     if (state.cardOffer.mustTake) {
       return applyCardOfferAction(state, idx, "take");
     }

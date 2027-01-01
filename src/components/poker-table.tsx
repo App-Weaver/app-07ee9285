@@ -27,6 +27,9 @@ interface PokerTableProps {
   onFlipToBeat: (cardId?: string) => void;
   onPaidExtra: (accept: boolean) => void;
   onCardOffer: (decision: "take" | "decline") => void;
+  onCardOfferBet: (
+    action: { type: "pass" } | { type: "bet"; amount: number } | { type: "all-in" },
+  ) => void;
   onPurchaseCard: (slotId: string) => void;
   onHereYouGoDecision: (
     decision: { type: "keep" } | { type: "give"; targetSeatIndex: number },
@@ -37,6 +40,7 @@ interface PokerTableProps {
   onCrossLineChoice: (line: "vertical" | "horizontal") => void;
   onNextHand: () => void;
   onOpenRules: (variantId: string) => void;
+  onSwitchPracticeVariant?: () => void;
   onTurnTimeout?: () => void;
 }
 
@@ -55,12 +59,14 @@ export function PokerTable({
   onFlipToBeat,
   onPaidExtra,
   onCardOffer,
+  onCardOfferBet,
   onPurchaseCard,
   onHereYouGoDecision,
   onHereYouGoBet,
   onCrossLineChoice,
   onNextHand,
   onOpenRules,
+  onSwitchPracticeVariant,
   onTurnTimeout,
 }: PokerTableProps) {
   const variant = getVariantById(state.variantId);
@@ -68,7 +74,7 @@ export function PokerTable({
   const human = state.seats[humanSeatIndex];
   const opponents = state.seats.filter((s) => s.seatIndex !== humanSeatIndex);
   const dealer = state.seats[state.dealerIndex];
-  const isHumanDealer = state.dealerIndex === humanSeatIndex;
+  const isHumanDealer = state.dealerIndex === humanSeatIndex || Boolean(state.isPracticeMode);
 
   const phaseKey = `${state.handNumber}-${state.phaseIndex}`;
   const [drawState, setDrawState] = useState<{ key: string; ids: string[] }>({
@@ -257,6 +263,11 @@ export function PokerTable({
                   DAILY SEED
                 </span>
               )}
+              {state.isPracticeMode && (
+                <span className="rounded bg-teal-500/25 px-1.5 py-0.5 text-[10px] font-bold text-teal-200">
+                  PRACTICE MODE · LOCAL
+                </span>
+              )}
             </div>
             <p className="text-[11px] text-emerald-200/80">
               Dealer: <strong>{dealer?.name}</strong> · Ante: ${state.ante} · No-Limit
@@ -277,6 +288,15 @@ export function PokerTable({
               <Timer className="h-3.5 w-3.5" aria-hidden="true" />
               {secondsLeft}s
             </span>
+          )}
+          {state.isPracticeMode && onSwitchPracticeVariant && state.stage !== "variant-pick" && (
+            <button
+              type="button"
+              onClick={onSwitchPracticeVariant}
+              className="flex min-h-[38px] items-center gap-1.5 rounded-xl border border-teal-500/60 bg-teal-950 px-3 py-1.5 text-xs font-bold text-teal-200 hover:border-amber-400 hover:text-amber-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+            >
+              Change Game
+            </button>
           )}
           <button
             type="button"
@@ -390,17 +410,25 @@ export function PokerTable({
               )}
             </div>
 
-            {/* Community Cards: Line Layout (Texas Hold'em) */}
+            {/* Community Cards: Line Layout (Texas Hold'em & No Peeky Rafiki) */}
             {variant.communityCards.layout === "line" && state.communityCards.length > 0 && (
-              <div className="flex flex-wrap items-center justify-center gap-2 py-1">
-                {state.communityCards.map((c) => (
-                  <PlayingCard
-                    key={c.id}
-                    card={c}
-                    wildRanks={variant.wildCards.ranks}
-                    size="md"
-                  />
-                ))}
+              <div className="flex flex-col items-center gap-1.5 py-1">
+                {variant.id === "no-peeky-rafiki" && (
+                  <span className="text-[11px] font-extrabold tracking-wider text-amber-300 uppercase">
+                    7th Street Communal Card (
+                    {state.communityCards[0]?.faceUp ? "Revealed" : "Face Down Until End"})
+                  </span>
+                )}
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {state.communityCards.map((c) => (
+                    <PlayingCard
+                      key={c.id}
+                      card={c}
+                      wildRanks={variant.wildCards.ranks}
+                      size="md"
+                    />
+                  ))}
+                </div>
               </div>
             )}
 
@@ -422,14 +450,34 @@ export function PokerTable({
             {state.cardOffer && state.stage === "playing" && (
               <div className="flex flex-col items-center gap-1.5 rounded-2xl border border-amber-400/50 bg-slate-950/80 px-4 py-3">
                 <span className="text-[11px] font-extrabold tracking-wider text-amber-300 uppercase">
-                  Offered Up-Card · Round {state.cardOffer.roundIndex} of 4
+                  {state.cardOffer.step === "offer"
+                    ? `Offered Up-Card · Round ${state.cardOffer.roundIndex} of 4`
+                    : `Voluntary Bet After Card · Round ${state.cardOffer.roundIndex} of 4`}
                 </span>
-                <PlayingCard card={state.cardOffer.card} size="md" badgeText="OFFER" />
+                <PlayingCard
+                  card={state.cardOffer.card}
+                  size="md"
+                  badgeText={state.cardOffer.step === "offer" ? "OFFER" : "TAKEN"}
+                />
                 <p className="text-xs font-semibold text-slate-200">
-                  Offered to{" "}
-                  <strong>{state.seats[state.cardOffer.offeredToSeatIndex]?.name}</strong> ·
-                  Declines: {state.cardOffer.declines}/{state.cardOffer.maxDeclines}
-                  {state.cardOffer.mustTake ? " (Must Take)" : ""}
+                  {state.cardOffer.step === "offer" ? (
+                    <>
+                      Offered to{" "}
+                      <strong>{state.seats[state.cardOffer.offeredToSeatIndex]?.name}</strong> ·
+                      Declines: {state.cardOffer.declines}/{state.cardOffer.maxDeclines}
+                      {state.cardOffer.mustTake ? " (Must Take)" : ""}
+                    </>
+                  ) : state.cardOffer.step === "recipient-bet" ? (
+                    <>
+                      <strong>
+                        {state.seats[state.cardOffer.recipientSeatIndex ?? 0]?.name}
+                      </strong>{" "}
+                      received {formatCardShort(state.cardOffer.card)} — choosing voluntary bet or
+                      no bet.
+                    </>
+                  ) : (
+                    <>Voluntary betting round in progress after card received.</>
+                  )}
                 </p>
               </div>
             )}
@@ -706,6 +754,7 @@ export function PokerTable({
                     state.stage === "playing" &&
                     state.currentTurnIndex === humanSeatIndex &&
                     phase?.type === "flip-to-beat" &&
+                    state.flipToBeat?.step !== "betting" &&
                     !card.faceUp &&
                     !state.paidExtraPrompt;
 
@@ -742,6 +791,7 @@ export function PokerTable({
                   onFlipToBeat={() => onFlipToBeat()}
                   onPaidExtra={onPaidExtra}
                   onCardOffer={onCardOffer}
+                  onCardOfferBet={onCardOfferBet}
                   onPurchaseCard={onPurchaseCard}
                   onHereYouGoDecision={onHereYouGoDecision}
                   onHereYouGoBet={onHereYouGoBet}

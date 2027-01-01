@@ -5,6 +5,7 @@ import { getSql } from "@/lib/db";
 import {
   applyBetAction,
   applyCardOfferAction,
+  applyCardOfferRecipientBet,
   applyChooseFlipAction,
   applyCrossLineChoice,
   applyDrawAction,
@@ -285,6 +286,15 @@ export async function POST(
     if (seatIndex === -1) return NextResponse.json({ error: "Not seated." }, { status: 403 });
     const decision = body.decision === "take" ? "take" : "decline";
     state = applyCardOfferAction(state, seatIndex, decision);
+  } else if (body.action === "card-offer-bet") {
+    if (seatIndex === -1) return NextResponse.json({ error: "Not seated." }, { status: 403 });
+    if (body.betChoice === "pass") {
+      state = applyCardOfferRecipientBet(state, seatIndex, { type: "pass" });
+    } else if (body.betChoice === "all-in") {
+      state = applyCardOfferRecipientBet(state, seatIndex, { type: "all-in" });
+    } else if (body.betChoice === "bet" && typeof body.amount === "number") {
+      state = applyCardOfferRecipientBet(state, seatIndex, { type: "bet", amount: body.amount });
+    }
   } else if (body.action === "purchase-card") {
     if (seatIndex === -1) return NextResponse.json({ error: "Not seated." }, { status: 403 });
     const slotId = typeof body.slotId === "string" ? body.slotId : "";

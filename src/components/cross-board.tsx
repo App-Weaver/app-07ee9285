@@ -176,7 +176,7 @@ export function CrossBoard({
           className="mt-1 flex w-full max-w-md flex-col gap-2 rounded-xl border border-amber-400/60 bg-slate-950/90 p-3"
         >
           <p className="text-center text-xs font-bold tracking-wide text-amber-300 uppercase">
-            Showdown Line Choice — Best Line Pre-Selected
+            Cross Line Choice — Best Line Pre-Selected
           </p>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <button
@@ -232,7 +232,7 @@ export function CrossBoard({
             onClick={() => onConfirmLine(selectedLine)}
             className="min-h-[44px] w-full rounded-xl bg-amber-400 px-4 py-2.5 text-sm font-extrabold text-slate-950 shadow-md transition-transform hover:bg-amber-300 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
           >
-            Confirm {selectedLine === "vertical" ? "Vertical" : "Horizontal"} Line & Showdown
+            Confirm {selectedLine === "vertical" ? "Vertical" : "Horizontal"} Line
           </button>
         </div>
       )}

@@ -150,7 +150,7 @@ export function PrivateRoomPanel({
               Private Rooms (Human-Only)
             </h2>
             <p className="mt-1 text-xs text-slate-300">
-              Host a private invite-code table for up to 8 friends. Online rooms are strictly
+              Host a private invite-code table for up to 6 players. Online rooms are strictly
               human-only—no CPU seats can be added.
             </p>
           </div>

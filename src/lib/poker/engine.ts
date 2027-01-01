@@ -82,7 +82,7 @@ function pushAnnouncement(
   return {
     ...state,
     announcements: [...state.announcements.slice(-14), item],
-    actionLog: [...state.actionLog.slice(-40), text],
+    actionLog: [...state.actionLog.slice(-119), text],
   };
 }
 
@@ -478,6 +478,7 @@ export function collectAntesAndDeal(state: TableState): TableState {
     pendingDrawSelection: [],
     turnDeadlineMs: Date.now() + TURN_TIMER_MS,
     showdown: null,
+    actionLog: [],
   };
 
   next = pushAnnouncement(
@@ -850,22 +851,24 @@ export function advancePhase(state: TableState): TableState {
       const seats = current.seats.map((seat) => {
         if (seat.folded || seat.sittingOut) return seat;
         const evals = evaluateCrossLines(seat.cards, current.communityCards, variant.wildCards.ranks);
-        return { ...seat, chosenLine: evals.bestLine };
+        return { ...seat, chosenLine: evals.bestLine, hasActedThisRound: !seat.isHuman };
       });
-      const human = seats.find((s) => s.isHuman && !s.folded && !s.sittingOut);
-      if (human) {
+      const nextHuman = seats.find((s) => s.isHuman && !s.folded && !s.sittingOut);
+      if (nextHuman) {
         return pushAnnouncement(
           {
             ...current,
             seats,
-            currentTurnIndex: human.seatIndex,
+            currentTurnIndex: nextHuman.seatIndex,
             turnDeadlineMs: Date.now() + TURN_TIMER_MS,
           },
-          "Choose your Cross Game line (Vertical or Horizontal) before showdown.",
+          "Choose your Cross Game line (Vertical or Horizontal) before the final betting round.",
           "assertive",
         );
       }
-      return resolveShowdown({ ...current, seats });
+      current = { ...current, seats };
+      nextIndex++;
+      continue;
     }
 
     if (step.type === "showdown") {
@@ -1949,9 +1952,25 @@ export function applyCrossLineChoice(
   line: "vertical" | "horizontal",
 ): TableState {
   const seats = state.seats.map((s) =>
-    s.seatIndex === seatIndex ? { ...s, chosenLine: line } : s,
+    s.seatIndex === seatIndex ? { ...s, chosenLine: line, hasActedThisRound: true } : s,
   );
-  return resolveShowdown({ ...state, seats });
+  const actor = seats[seatIndex];
+  const nextState = pushAnnouncement(
+    { ...state, seats },
+    `${actor?.name ?? "Player"} locked in the ${line === "vertical" ? "Vertical" : "Horizontal"} line.`,
+    "polite",
+  );
+  const nextHuman = seats.find(
+    (s) => s.isHuman && !s.folded && !s.sittingOut && !s.hasActedThisRound,
+  );
+  if (nextHuman) {
+    return {
+      ...nextState,
+      currentTurnIndex: nextHuman.seatIndex,
+      turnDeadlineMs: Date.now() + TURN_TIMER_MS,
+    };
+  }
+  return advancePhase(nextState);
 }
 
 /**

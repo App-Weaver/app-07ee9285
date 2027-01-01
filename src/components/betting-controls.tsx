@@ -573,7 +573,7 @@ export function BettingControls({
   if (phase.type === "choose-line") {
     return (
       <div className="flex min-h-[52px] items-center justify-center rounded-2xl border border-amber-400/50 bg-slate-950/85 px-4 py-3 text-center text-xs font-bold text-amber-200">
-        Select Vertical or Horizontal on the Cross board above and confirm for showdown.
+        Select Vertical or Horizontal on the Cross board above and confirm before final betting.
       </div>
     );
   }

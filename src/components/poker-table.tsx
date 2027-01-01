@@ -1,7 +1,18 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { BookOpen, Ghost, Layers, Play, Sparkles, Timer, Trophy } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  BookOpen,
+  ChevronDown,
+  ChevronUp,
+  Ghost,
+  Layers,
+  Play,
+  ScrollText,
+  Sparkles,
+  Timer,
+  Trophy,
+} from "lucide-react";
 import { getCurrentPhase, type BetAction } from "@/lib/poker/engine";
 import { evaluateBestHand, formatCardShort } from "@/lib/poker/evaluator";
 import { getClosestMilestone } from "@/lib/poker/storage";
@@ -85,6 +96,13 @@ export function PokerTable({
   });
   const selectedDrawIds = drawState.key === phaseKey ? drawState.ids : [];
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [logExpanded, setLogExpanded] = useState(true);
+  const logContainerRef = useRef<HTMLOListElement | null>(null);
+
+  useEffect(() => {
+    if (!logExpanded || !logContainerRef.current) return;
+    logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
+  }, [state.actionLog.length, logExpanded]);
 
   const timerActive =
     state.stage === "playing" &&
@@ -805,6 +823,59 @@ export function PokerTable({
                   onHereYouGoBet={onHereYouGoBet}
                   onDealerCrossFlip={onDealerCrossFlip}
                 />
+              )}
+            </section>
+          )}
+
+          {/* Current Game Action Log */}
+          {state.actionLog.length > 0 && (
+            <section
+              aria-label="Current game action log"
+              className="rounded-2xl border border-emerald-700/40 bg-slate-950/85 shadow-lg"
+            >
+              <button
+                type="button"
+                aria-expanded={logExpanded}
+                onClick={() => setLogExpanded((open) => !open)}
+                className="flex min-h-[44px] w-full items-center justify-between gap-2 px-3.5 py-2 text-left transition-colors hover:bg-slate-900/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+              >
+                <span className="flex items-center gap-2 text-xs font-extrabold tracking-wide text-emerald-200 uppercase">
+                  <ScrollText className="h-4 w-4 text-amber-400" aria-hidden="true" />
+                  Action Log — Hand #{state.handNumber}
+                  <span className="rounded-full bg-emerald-900/90 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
+                    {state.actionLog.length}
+                  </span>
+                </span>
+                {logExpanded ? (
+                  <ChevronUp className="h-4 w-4 text-slate-400" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="h-4 w-4 text-slate-400" aria-hidden="true" />
+                )}
+              </button>
+              {logExpanded && (
+                <ol
+                  ref={logContainerRef}
+                  className="max-h-40 space-y-1 overflow-y-auto border-t border-emerald-800/40 px-3.5 py-2.5 text-xs"
+                >
+                  {state.actionLog.map((entry, index) => {
+                    const isLatest = index === state.actionLog.length - 1;
+                    return (
+                      <li
+                        key={`${state.handNumber}-${index}`}
+                        className={`flex items-baseline gap-2 rounded-lg px-2 py-1 transition-colors ${
+                          isLatest
+                            ? "bg-amber-400/15 font-semibold text-amber-100"
+                            : "text-slate-300"
+                        }`}
+                      >
+                        <span className="shrink-0 font-mono text-[10px] text-emerald-400/80">
+                          {index + 1}.
+                        </span>
+                        <span className="leading-snug">{entry}</span>
+                      </li>
+                    );
+                  })}
+                </ol>
               )}
             </section>
           )}

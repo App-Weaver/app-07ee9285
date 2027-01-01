@@ -54,6 +54,7 @@ export type PhaseStepType =
   | "purchase-market"
   | "here-you-go"
   | "community-flip"
+  | "dealer-cross-flip"
   | "draw"
   | "bet"
   | "choose-line"
@@ -318,6 +319,8 @@ export interface TableState {
   dailySeed?: string;
   /** Local-only Practice Mode: human can pick any variant on every hand */
   isPracticeMode?: boolean;
+  /** Planned Cross flip order when a CPU is dealer (ends alternating axes, then center last) */
+  crossFlipOrder?: CrossPosition[];
 }
 
 export interface MetaProgress {

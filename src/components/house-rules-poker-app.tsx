@@ -33,6 +33,7 @@ import {
   applyCardOfferRecipientBet,
   applyChooseFlipAction,
   applyCrossLineChoice,
+  applyDealerCrossFlip,
   applyDrawAction,
   applyFlipToBeatAction,
   applyHereYouGoDecision,
@@ -59,7 +60,7 @@ import {
   saveMetaProgress,
   setStoredGuestName,
 } from "@/lib/poker/storage";
-import type { CpuDifficulty, MetaProgress, TableState } from "@/lib/poker/types";
+import type { CpuDifficulty, CrossPosition, MetaProgress, TableState } from "@/lib/poker/types";
 import { LeaderboardPanel } from "./leaderboard-panel";
 import { PokerTable } from "./poker-table";
 import { PrivateRoomPanel } from "./private-room-panel";
@@ -480,6 +481,11 @@ export function HouseRulesPokerApp({
     setActiveTable((prev) => applyCrossLineChoice(prev, 0, line));
   };
 
+  const handleDealerCrossFlip = (position: CrossPosition) => {
+    playCardFlip(1);
+    setActiveTable((prev) => applyDealerCrossFlip(prev, 0, position));
+  };
+
   const handleNextHand = () => {
     playCardFlip(0);
     setActiveTable((prev) => startNextHand(prev));
@@ -755,6 +761,7 @@ export function HouseRulesPokerApp({
               onHereYouGoDecision={handleHereYouGoDecision}
               onHereYouGoBet={handleHereYouGoBet}
               onCrossLineChoice={handleCrossLine}
+              onDealerCrossFlip={handleDealerCrossFlip}
               onNextHand={handleNextHand}
               onOpenRules={(vid) => setRulesModalVariantId(vid)}
               onSwitchPracticeVariant={

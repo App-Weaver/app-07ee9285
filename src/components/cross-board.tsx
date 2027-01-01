@@ -10,6 +10,8 @@ interface CrossBoardProps {
   state: TableState;
   humanCards: Card[];
   isChoosingLine: boolean;
+  isDealerChoosingFlip?: boolean;
+  onFlipCrossCard?: (position: CrossPosition) => void;
   onConfirmLine?: (line: "vertical" | "horizontal") => void;
 }
 
@@ -17,6 +19,8 @@ export function CrossBoard({
   state,
   humanCards,
   isChoosingLine,
+  isDealerChoosingFlip = false,
+  onFlipCrossCard,
   onConfirmLine,
 }: CrossBoardProps) {
   const byPos = new Map<CrossPosition, Card>();
@@ -25,7 +29,7 @@ export function CrossBoard({
   }
 
   const nextToFlip = getNextCrossFlipPosition(state);
-  const faceDownEnds = (["north", "east", "south", "west"] as CrossPosition[]).filter(
+  const faceDownPositions = (["north", "west", "center", "east", "south"] as CrossPosition[]).filter(
     (pos) => {
       const c = byPos.get(pos);
       return c && !c.faceUp;
@@ -46,22 +50,15 @@ export function CrossBoard({
   const renderSlot = (pos: CrossPosition, label: string) => {
     const card = byPos.get(pos);
     const isNext = nextToFlip === pos;
+    const canFlipThis = Boolean(isDealerChoosingFlip && onFlipCrossCard && card && !card.faceUp);
     const inVertical = pos === "north" || pos === "center" || pos === "south";
     const inHorizontal = pos === "west" || pos === "center" || pos === "east";
     const highlighted =
       (activeLine === "vertical" && inVertical) ||
       (activeLine === "horizontal" && inHorizontal);
 
-    return (
-      <div
-        className={`flex flex-col items-center gap-1 rounded-xl p-1.5 transition-all ${
-          highlighted
-            ? "bg-amber-400/20 ring-2 ring-amber-400"
-            : isNext
-              ? "bg-emerald-800/70 ring-2 ring-amber-300/80 ring-dashed"
-              : "bg-emerald-950/40"
-        }`}
-      >
+    const slotContent = (
+      <>
         <span className="text-[10px] font-bold tracking-wider text-emerald-100/90 uppercase">
           {label}
           {isNext ? " · NEXT" : ""}
@@ -74,10 +71,43 @@ export function CrossBoard({
           />
         ) : null}
         {card && !card.faceUp && (
-          <span className="rounded bg-slate-900/90 px-1.5 py-0.5 text-[9px] font-semibold text-amber-200">
-            Face Down
+          <span
+            className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${
+              canFlipThis
+                ? "bg-amber-400 font-extrabold text-slate-950"
+                : "bg-slate-900/90 text-amber-200"
+            }`}
+          >
+            {canFlipThis ? "Tap to Flip" : "Face Down"}
           </span>
         )}
+      </>
+    );
+
+    if (canFlipThis) {
+      return (
+        <button
+          type="button"
+          onClick={() => onFlipCrossCard?.(pos)}
+          aria-label={`Flip ${formatCrossPositionName(pos)}`}
+          className="flex min-h-[44px] flex-col items-center gap-1 rounded-xl bg-amber-400/15 p-1.5 ring-2 ring-amber-400 transition-all hover:scale-[1.03] hover:bg-amber-400/25 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+        >
+          {slotContent}
+        </button>
+      );
+    }
+
+    return (
+      <div
+        className={`flex flex-col items-center gap-1 rounded-xl p-1.5 transition-all ${
+          highlighted
+            ? "bg-amber-400/20 ring-2 ring-amber-400"
+            : isNext
+              ? "bg-emerald-800/70 ring-2 ring-amber-300/80 ring-dashed"
+              : "bg-emerald-950/40"
+        }`}
+      >
+        {slotContent}
       </div>
     );
   };
@@ -95,9 +125,17 @@ export function CrossBoard({
         <span className="rounded-full border border-amber-400/50 bg-amber-950/80 px-2.5 py-0.5 font-semibold text-amber-200">
           ↔ Horizontal Line: W · C · E
         </span>
-        {nextToFlip ? (
+        {isDealerChoosingFlip ? (
+          <span className="rounded-full border border-amber-300 bg-amber-400 px-2.5 py-0.5 font-extrabold text-slate-950">
+            Dealer Flip: Tap Any Face-Down Card
+          </span>
+        ) : nextToFlip ? (
           <span className="rounded-full border border-amber-300 bg-amber-400 px-2.5 py-0.5 font-extrabold text-slate-950">
             Next to flip: {formatCrossPositionName(nextToFlip)}
+          </span>
+        ) : faceDownPositions.length > 0 ? (
+          <span className="rounded-full border border-amber-400/50 bg-amber-950/70 px-2.5 py-0.5 font-semibold text-amber-200">
+            Dealer chooses next card to flip
           </span>
         ) : (
           <span className="rounded-full border border-emerald-400/40 bg-emerald-900/70 px-2.5 py-0.5 font-semibold text-emerald-100">
@@ -106,11 +144,11 @@ export function CrossBoard({
         )}
       </div>
 
-      {faceDownEnds.length > 0 && (
+      {faceDownPositions.length > 0 && (
         <p className="text-[11px] text-emerald-200/80">
-          Ends still face down:{" "}
+          Still face down:{" "}
           <strong className="text-amber-200">
-            {faceDownEnds.map((p) => formatCrossPositionName(p)).join(", ")}
+            {faceDownPositions.map((p) => formatCrossPositionName(p)).join(", ")}
           </strong>
         </p>
       )}

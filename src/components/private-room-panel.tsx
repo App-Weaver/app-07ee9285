@@ -339,6 +339,9 @@ export function PrivateRoomPanel({
         onCrossLineChoice={(line) =>
           void sendRoomAction(roomCode, { action: "choose-line", line })
         }
+        onDealerCrossFlip={(position) =>
+          void sendRoomAction(roomCode, { action: "dealer-cross-flip", position })
+        }
         onNextHand={() => void sendRoomAction(roomCode, { action: "next-hand" })}
         onOpenRules={onOpenRules}
       />

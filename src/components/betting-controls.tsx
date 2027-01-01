@@ -4,12 +4,13 @@ import { useEffect, useState } from "react";
 import {
   canSeatOpenBetting,
   CHIP_INCREMENT,
+  formatCrossPositionName,
   getCurrentPhase,
   roundToChipIncrement,
   type BetAction,
 } from "@/lib/poker/engine";
 import { formatCardShort } from "@/lib/poker/evaluator";
-import type { TableState } from "@/lib/poker/types";
+import type { CrossPosition, TableState } from "@/lib/poker/types";
 import { getVariantById } from "@/lib/poker/variants";
 
 interface BettingControlsProps {
@@ -31,6 +32,7 @@ interface BettingControlsProps {
   onHereYouGoBet: (
     action: { type: "pass" } | { type: "bet"; amount: number } | { type: "all-in" },
   ) => void;
+  onDealerCrossFlip?: (position: CrossPosition) => void;
 }
 
 export function BettingControls({
@@ -46,6 +48,7 @@ export function BettingControls({
   onPurchaseCard,
   onHereYouGoDecision,
   onHereYouGoBet,
+  onDealerCrossFlip,
 }: BettingControlsProps) {
   const human = state.seats[humanSeatIndex];
   const variant = getVariantById(state.variantId);
@@ -531,6 +534,37 @@ export function BettingControls({
             ? "Stand Pat (Keep All 5)"
             : `Discard & Draw ${selectedDrawIds.length} Card${selectedDrawIds.length > 1 ? "s" : ""}`}
         </button>
+      </div>
+    );
+  }
+
+  // 5b. Cross Game Dealer Flip Choice (any remaining face-down Cross card)
+  if (phase.type === "dealer-cross-flip" && onDealerCrossFlip) {
+    const faceDown = state.communityCards.filter((c) => !c.faceUp && c.position);
+    return (
+      <div
+        role="region"
+        aria-label="Choose a Cross card to flip"
+        className="flex flex-col gap-2 rounded-2xl border border-amber-400/60 bg-slate-950/95 p-3 shadow-2xl"
+      >
+        <p className="text-center text-xs font-bold text-amber-200">
+          Dealer&apos;s Pick — Choose Any Face-Down Cross Card to Flip
+        </p>
+        <div className="flex flex-wrap justify-center gap-2">
+          {faceDown.map((c) => {
+            const pos = c.position!;
+            return (
+              <button
+                key={pos}
+                type="button"
+                onClick={() => onDealerCrossFlip(pos)}
+                className="min-h-[44px] rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-extrabold text-slate-950 shadow-md transition-transform hover:bg-amber-300 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              >
+                Flip {formatCrossPositionName(pos)}
+              </button>
+            );
+          })}
+        </div>
       </div>
     );
   }

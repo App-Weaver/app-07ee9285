@@ -8,6 +8,7 @@ import {
   applyCardOfferRecipientBet,
   applyChooseFlipAction,
   applyCrossLineChoice,
+  applyDealerCrossFlip,
   applyDrawAction,
   applyFlipToBeatAction,
   applyHereYouGoDecision,
@@ -20,7 +21,7 @@ import {
   startNextHand,
   type BetAction,
 } from "@/lib/poker/engine";
-import type { Card, TableState } from "@/lib/poker/types";
+import type { Card, CrossPosition, TableState } from "@/lib/poker/types";
 import { isVariantPlayable } from "@/lib/poker/variants";
 import { ensurePokerSchema } from "@/lib/schema";
 
@@ -322,6 +323,12 @@ export async function POST(
     if (seatIndex === -1) return NextResponse.json({ error: "Not seated." }, { status: 403 });
     const line = body.line === "horizontal" ? "horizontal" : "vertical";
     state = applyCrossLineChoice(state, seatIndex, line);
+  } else if (body.action === "dealer-cross-flip") {
+    if (seatIndex === -1) return NextResponse.json({ error: "Not seated." }, { status: 403 });
+    const validPositions: CrossPosition[] = ["center", "north", "east", "south", "west"];
+    const pos = validPositions.find((p) => p === body.position);
+    if (!pos) return NextResponse.json({ error: "Invalid cross position." }, { status: 400 });
+    state = applyDealerCrossFlip(state, seatIndex, pos);
   } else if (body.action === "next-hand") {
     if (seatIndex === -1) return NextResponse.json({ error: "Not seated." }, { status: 403 });
     state = startNextHand(state);

@@ -265,9 +265,36 @@ export function getCurrentPhase(state: TableState) {
   return variant.phases[state.phaseIndex] ?? null;
 }
 
+/**
+ * Generates the CPU dealer Cross Game flip order:
+ * 1st: any end (N, S, E, W).
+ * 2nd: an end on the perpendicular axis (if N/S first -> E/W second; if E/W first -> N/S second).
+ * 3rd & 4th: remaining two ends in random order.
+ * 5th: Center card.
+ */
+export function generateCpuCrossFlipOrder(rng: () => number = Math.random): CrossPosition[] {
+  const ends: CrossPosition[] = ["north", "south", "east", "west"];
+  const first = ends[Math.floor(rng() * ends.length)];
+  const isVerticalFirst = first === "north" || first === "south";
+  const perpEnds: CrossPosition[] = isVerticalFirst ? ["east", "west"] : ["north", "south"];
+  const second = perpEnds[Math.floor(rng() * perpEnds.length)];
+  const remaining = ends.filter((e) => e !== first && e !== second);
+  if (rng() < 0.5) {
+    [remaining[0], remaining[1]] = [remaining[1], remaining[0]];
+  }
+  return [first, second, remaining[0], remaining[1], "center"];
+}
+
 export function getNextCrossFlipPosition(state: TableState): CrossPosition | null {
   const variant = getVariantById(state.variantId);
   if (variant.communityCards.layout !== "cross") return null;
+  if (state.crossFlipOrder?.length) {
+    for (const pos of state.crossFlipOrder) {
+      const card = state.communityCards.find((c) => c.position === pos);
+      if (card && !card.faceUp) return pos;
+    }
+    return null;
+  }
   for (let i = state.phaseIndex; i < variant.phases.length; i++) {
     const step = variant.phases[i];
     if (step.type === "community-flip" && step.positions?.length) {
@@ -397,11 +424,20 @@ export function collectAntesAndDeal(state: TableState): TableState {
 
   // Deal community cards face down
   const communityCards: Card[] = [];
+  let crossFlipOrder: CrossPosition[] | undefined;
   if (variant.communityCards.layout === "cross" && variant.communityCards.positions) {
     for (const pos of variant.communityCards.positions) {
       const c = dealFromDeck(false);
       c.position = pos;
       communityCards.push(c);
+    }
+    const dealerIsCpu = !state.isPracticeMode && Boolean(seats[state.dealerIndex]?.isCpu);
+    if (dealerIsCpu) {
+      const crossRng =
+        state.isDailyChallenge && state.dailySeed
+          ? mulberry32(hashSeed(`${state.dailySeed}-cross-${state.handNumber}`))
+          : Math.random;
+      crossFlipOrder = generateCpuCrossFlipOrder(crossRng);
     }
   } else if (variant.communityCards.layout === "line") {
     for (let i = 0; i < variant.communityCards.count; i++) {
@@ -427,6 +463,7 @@ export function collectAntesAndDeal(state: TableState): TableState {
     sidePots: [],
     deck,
     communityCards,
+    crossFlipOrder,
     seats,
     ghostSeat,
     phaseIndex: 0,
@@ -597,6 +634,46 @@ export function advancePhase(state: TableState): TableState {
       current = pushAnnouncement(
         { ...current, communityCards },
         `${step.label}: ${flippedNames.join(", ")}.`,
+        "polite",
+      );
+      nextIndex++;
+      continue;
+    }
+
+    if (step.type === "dealer-cross-flip") {
+      const unflipped = current.communityCards.filter((c) => !c.faceUp && c.position);
+      if (unflipped.length === 0) {
+        nextIndex++;
+        continue;
+      }
+      const chooserIndex = current.isPracticeMode ? 0 : current.dealerIndex;
+      const chooser = current.seats[chooserIndex];
+      const humanChooses = Boolean(current.isPracticeMode) || Boolean(chooser?.isHuman);
+
+      if (humanChooses && chooser) {
+        return pushAnnouncement(
+          {
+            ...current,
+            currentTurnIndex: chooserIndex,
+            turnDeadlineMs: Date.now() + TURN_TIMER_MS,
+          },
+          `${chooser.name}: Choose any face-down Cross card to flip.`,
+          "polite",
+        );
+      }
+
+      // CPU dealer flips automatically following the end-alternating-then-center order
+      const plannedPos =
+        current.crossFlipOrder?.find((p) =>
+          current.communityCards.some((c) => c.position === p && !c.faceUp),
+        ) ?? unflipped[0].position!;
+      const communityCards = current.communityCards.map((c) =>
+        c.position === plannedPos ? { ...c, faceUp: true } : c,
+      );
+      const flippedCard = communityCards.find((c) => c.position === plannedPos)!;
+      current = pushAnnouncement(
+        { ...current, communityCards },
+        `${chooser?.name ?? "Dealer"} flipped ${formatCrossPositionName(plannedPos)} (${formatCardShort(flippedCard)}).`,
         "polite",
       );
       nextIndex++;
@@ -1837,6 +1914,33 @@ function continueCardOfferAfterBet(state: TableState, fromSeatIndex: number): Ta
 }
 
 /**
+ * Cross Game: dealer chooses which face-down Cross card (N, S, E, W, or Center) to flip.
+ */
+export function applyDealerCrossFlip(
+  state: TableState,
+  seatIndex: number,
+  position: CrossPosition,
+): TableState {
+  if (state.stage !== "playing" || state.currentTurnIndex !== seatIndex) return state;
+  const phase = getCurrentPhase(state);
+  if (!phase || phase.type !== "dealer-cross-flip") return state;
+  const target = state.communityCards.find((c) => c.position === position && !c.faceUp);
+  if (!target) return state;
+
+  const communityCards = state.communityCards.map((c) =>
+    c.position === position ? { ...c, faceUp: true } : c,
+  );
+  const flipped = communityCards.find((c) => c.position === position)!;
+  const actor = state.seats[seatIndex];
+  const next = pushAnnouncement(
+    { ...state, communityCards },
+    `${actor?.name ?? "Dealer"} flipped ${formatCrossPositionName(position)} (${formatCardShort(flipped)}).`,
+    "polite",
+  );
+  return advancePhase(next);
+}
+
+/**
  * Cross Game: confirm chosen line (Vertical or Horizontal) and proceed to showdown.
  */
 export function applyCrossLineChoice(
@@ -2205,6 +2309,18 @@ export function handleTurnTimeout(state: TableState): TableState {
       "assertive",
     );
     return down ? applyChooseFlipAction(ann, idx, down.id) : advancePhase(ann);
+  }
+  if (phase.type === "dealer-cross-flip") {
+    const unflipped = state.communityCards.find((c) => !c.faceUp && c.position);
+    if (unflipped?.position) {
+      const ann = pushAnnouncement(
+        state,
+        `Turn timer expired for ${actor.name} — auto-flipped ${formatCrossPositionName(unflipped.position)}.`,
+        "assertive",
+      );
+      return applyDealerCrossFlip(ann, idx, unflipped.position);
+    }
+    return advancePhase(state);
   }
   if (phase.type === "flip-to-beat") {
     if (state.flipToBeat?.step === "betting") {
@@ -2775,6 +2891,7 @@ export function startNextHand(state: TableState): TableState {
       chosenLine: undefined,
     })),
     communityCards: [],
+    crossFlipOrder: undefined,
     ghostSeat: null,
     pot: 0,
     sidePots: [],
@@ -2834,6 +2951,14 @@ export function runCpuStep(state: TableState): TableState {
 
   const phase = getCurrentPhase(state);
   if (!phase) return state;
+
+  if (phase.type === "dealer-cross-flip") {
+    const plannedPos =
+      state.crossFlipOrder?.find((p) =>
+        state.communityCards.some((c) => c.position === p && !c.faceUp),
+      ) ?? state.communityCards.find((c) => !c.faceUp && c.position)?.position;
+    return plannedPos ? applyDealerCrossFlip(state, idx, plannedPos) : advancePhase(state);
+  }
 
   if (phase.type === "choose-flip") {
     const down = seat.cards.filter((c) => !c.faceUp);

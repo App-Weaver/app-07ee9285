@@ -5,7 +5,7 @@ import { BookOpen, Ghost, Layers, Play, Sparkles, Timer, Trophy } from "lucide-r
 import { getCurrentPhase, type BetAction } from "@/lib/poker/engine";
 import { evaluateBestHand, formatCardShort } from "@/lib/poker/evaluator";
 import { getClosestMilestone } from "@/lib/poker/storage";
-import type { MetaProgress, SeatState, TableState } from "@/lib/poker/types";
+import type { CrossPosition, MetaProgress, SeatState, TableState } from "@/lib/poker/types";
 import { getVariantById } from "@/lib/poker/variants";
 import { BettingControls } from "./betting-controls";
 import { CrossBoard } from "./cross-board";
@@ -38,6 +38,7 @@ interface PokerTableProps {
     action: { type: "pass" } | { type: "bet"; amount: number } | { type: "all-in" },
   ) => void;
   onCrossLineChoice: (line: "vertical" | "horizontal") => void;
+  onDealerCrossFlip?: (position: CrossPosition) => void;
   onNextHand: () => void;
   onOpenRules: (variantId: string) => void;
   onSwitchPracticeVariant?: () => void;
@@ -64,6 +65,7 @@ export function PokerTable({
   onHereYouGoDecision,
   onHereYouGoBet,
   onCrossLineChoice,
+  onDealerCrossFlip,
   onNextHand,
   onOpenRules,
   onSwitchPracticeVariant,
@@ -442,6 +444,12 @@ export function PokerTable({
                   phase?.type === "choose-line" &&
                   state.currentTurnIndex === humanSeatIndex
                 }
+                isDealerChoosingFlip={
+                  state.stage === "playing" &&
+                  phase?.type === "dealer-cross-flip" &&
+                  state.currentTurnIndex === humanSeatIndex
+                }
+                onFlipCrossCard={onDealerCrossFlip}
                 onConfirmLine={onCrossLineChoice}
               />
             )}
@@ -795,6 +803,7 @@ export function PokerTable({
                   onPurchaseCard={onPurchaseCard}
                   onHereYouGoDecision={onHereYouGoDecision}
                   onHereYouGoBet={onHereYouGoBet}
+                  onDealerCrossFlip={onDealerCrossFlip}
                 />
               )}
             </section>

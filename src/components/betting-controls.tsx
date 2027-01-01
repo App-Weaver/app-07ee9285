@@ -1,0 +1,430 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { canSeatOpenBetting, getCurrentPhase, type BetAction } from "@/lib/poker/engine";
+import { formatCardShort } from "@/lib/poker/evaluator";
+import type { TableState } from "@/lib/poker/types";
+import { getVariantById } from "@/lib/poker/variants";
+
+interface BettingControlsProps {
+  state: TableState;
+  humanSeatIndex: number;
+  selectedDrawIds: string[];
+  onBet: (action: BetAction) => void;
+  onDraw: () => void;
+  onFlipToBeat: () => void;
+  onPaidExtra: (accept: boolean) => void;
+  onCardOffer: (decision: "take" | "decline") => void;
+}
+
+export function BettingControls({
+  state,
+  humanSeatIndex,
+  selectedDrawIds,
+  onBet,
+  onDraw,
+  onFlipToBeat,
+  onPaidExtra,
+  onCardOffer,
+}: BettingControlsProps) {
+  const human = state.seats[humanSeatIndex];
+  const variant = getVariantById(state.variantId);
+  const phase = getCurrentPhase(state);
+  const isHumanTurn =
+    state.stage === "playing" &&
+    state.currentTurnIndex === humanSeatIndex &&
+    Boolean(human) &&
+    !human.folded &&
+    !human.sittingOut;
+
+  const toCall = human ? Math.max(0, state.currentBet - human.currentBet) : 0;
+  const maxTotalBet = human ? human.currentBet + human.chips : 0;
+  const minRaiseTarget = Math.min(
+    maxTotalBet,
+    Math.max(state.currentBet + state.minRaise, state.ante * 2),
+  );
+
+  const turnKey = `${state.handNumber}-${state.phaseIndex}-${state.currentTurnIndex}-${minRaiseTarget}`;
+  const [raiseState, setRaiseState] = useState<{ key: string; value: number }>({
+    key: turnKey,
+    value: minRaiseTarget,
+  });
+  const [ghostFoldState, setGhostFoldState] = useState<{ key: string; open: boolean }>({
+    key: turnKey,
+    open: false,
+  });
+
+  const raiseAmount = raiseState.key === turnKey ? raiseState.value : minRaiseTarget;
+  const setRaiseAmount = (val: number) => setRaiseState({ key: turnKey, value: val });
+  const confirmGhostFold = ghostFoldState.key === turnKey ? ghostFoldState.open : false;
+  const setConfirmGhostFold = (open: boolean) => setGhostFoldState({ key: turnKey, open });
+
+  const openCheck = human
+    ? canSeatOpenBetting(state, humanSeatIndex)
+    : { allowed: true };
+
+  // Keyboard shortcuts for accessibility & power users (F Fold, C Check/Call, R Raise, A All-In)
+  useEffect(() => {
+    if (!isHumanTurn || !phase || phase.type !== "bet" || state.paidExtraPrompt) return;
+    const handleKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
+      const key = e.key.toLowerCase();
+      if (key === "f") {
+        e.preventDefault();
+        if (variant.ghostSeat?.enabled && !confirmGhostFold) {
+          setConfirmGhostFold(true);
+        } else {
+          setConfirmGhostFold(false);
+          onBet({ type: "fold" });
+        }
+      } else if (key === "c") {
+        e.preventDefault();
+        onBet(toCall === 0 ? { type: "check" } : { type: "call" });
+      } else if (key === "r" && openCheck.allowed && human.chips > toCall) {
+        e.preventDefault();
+        onBet({ type: "raise", amount: raiseAmount });
+      } else if (key === "a" && (openCheck.allowed || toCall > 0) && human.chips > 0) {
+        e.preventDefault();
+        onBet({ type: "all-in" });
+      }
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [
+    isHumanTurn,
+    phase,
+    state.paidExtraPrompt,
+    toCall,
+    openCheck.allowed,
+    human?.chips,
+    raiseAmount,
+    variant.ghostSeat?.enabled,
+    confirmGhostFold,
+    onBet,
+  ]);
+
+  if (!isHumanTurn || !human || !phase) {
+    const activeSeat = state.seats[state.currentTurnIndex];
+    return (
+      <div
+        aria-live="polite"
+        className="flex min-h-[56px] items-center justify-center rounded-2xl border border-emerald-700/40 bg-slate-950/75 px-4 py-3 text-sm font-medium text-emerald-100/80"
+      >
+        {state.stage === "playing" && activeSeat
+          ? `Waiting for ${activeSeat.name} (${phase?.label ?? "Action"})…`
+          : "Table ready"}
+      </div>
+    );
+  }
+
+  // 1. Paid Extra Action Prompt (Nighttime Baseball 4 Balls)
+  if (state.paidExtraPrompt && state.paidExtraPrompt.seatIndex === humanSeatIndex) {
+    const prompt = state.paidExtraPrompt;
+    return (
+      <div
+        role="region"
+        aria-label="Paid extra card action"
+        className="flex flex-col gap-2.5 rounded-2xl border-2 border-amber-400 bg-slate-950/95 p-3.5 shadow-xl"
+      >
+        <div className="text-center">
+          <p className="text-xs font-extrabold tracking-wider text-amber-300 uppercase">
+            {prompt.label} · Flipped {formatCardShort(prompt.triggerCard)}
+          </p>
+          <p className="mt-0.5 text-xs text-slate-200">{prompt.description}</p>
+        </div>
+        <div className="grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            onClick={() => onPaidExtra(true)}
+            className="min-h-[48px] rounded-xl bg-amber-400 px-4 py-2.5 text-sm font-extrabold text-slate-950 transition-transform hover:bg-amber-300 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+          >
+            Pay ${prompt.cost} for Bonus Card
+          </button>
+          <button
+            type="button"
+            onClick={() => onPaidExtra(false)}
+            className="min-h-[48px] rounded-xl border border-slate-600 bg-slate-800 px-4 py-2.5 text-sm font-bold text-slate-100 transition-transform hover:bg-slate-700 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+          >
+            No Thanks
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // 2. Do You Want This Card? Offer Prompt
+  if (phase.type === "offer-up-card" && state.cardOffer) {
+    const offer = state.cardOffer;
+    return (
+      <div
+        role="region"
+        aria-label="Offered card decision"
+        className="flex flex-col gap-2.5 rounded-2xl border-2 border-amber-400 bg-slate-950/95 p-3.5 shadow-xl"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="font-extrabold tracking-wide text-amber-300 uppercase">
+            Dealer Offers: {formatCardShort(offer.card)} (Face Up)
+          </span>
+          <span className="rounded-full bg-slate-800 px-2.5 py-0.5 font-semibold text-slate-200">
+            Declines: {offer.declines} / {offer.maxDeclines}
+            {offer.mustTake ? " · MUST TAKE" : ""}
+          </span>
+        </div>
+        <div className="grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            onClick={() => onCardOffer("take")}
+            aria-label={`Take ${formatCardShort(offer.card)} face up`}
+            className="min-h-[48px] rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-extrabold text-slate-950 transition-transform hover:bg-emerald-400 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+          >
+            Take {formatCardShort(offer.card)}
+          </button>
+          <button
+            type="button"
+            disabled={offer.mustTake}
+            onClick={() => onCardOffer("decline")}
+            aria-label={
+              offer.mustTake
+                ? "Cannot decline after two declines; you must take this card"
+                : `Decline ${formatCardShort(offer.card)} and pass left`
+            }
+            className="min-h-[48px] rounded-xl border border-slate-600 bg-slate-800 px-4 py-2.5 text-sm font-bold text-slate-100 transition-transform hover:bg-slate-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+          >
+            {offer.mustTake ? "Must Take (2 Declines)" : "Decline & Pass"}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // 3. Roll Your Own: Choose a face-down card to flip
+  if (phase.type === "choose-flip") {
+    return (
+      <div
+        role="region"
+        aria-label="Roll Your Own flip instruction"
+        className="flex min-h-[56px] items-center justify-center rounded-2xl border-2 border-amber-400 bg-slate-950/90 px-4 py-3 text-center text-sm font-bold text-amber-200"
+      >
+        Tap any of your face-down cards above to roll it face up (public for the rest of the hand).
+      </div>
+    );
+  }
+
+  // 4. Nighttime Baseball / No Peeky Rafiki: Flip to Beat
+  if (phase.type === "flip-to-beat") {
+    const target = state.flipToBeat?.targetHand;
+    return (
+      <div
+        role="region"
+        aria-label="Flip to beat controls"
+        className="flex flex-col gap-2 rounded-2xl border-2 border-amber-400 bg-slate-950/95 p-3.5 shadow-xl"
+      >
+        <p className="text-center text-xs font-semibold text-emerald-100">
+          {target
+            ? `Board to beat: ${target.description}. Flip a card to beat it!`
+            : "You lead this round — flip your first card face up."}
+        </p>
+        <button
+          type="button"
+          onClick={onFlipToBeat}
+          className="min-h-[48px] w-full rounded-xl bg-amber-400 px-4 py-2.5 text-sm font-extrabold text-slate-950 transition-transform hover:bg-amber-300 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+        >
+          Flip Next Card Face Up
+        </button>
+      </div>
+    );
+  }
+
+  // 5. Five Card Draw: Discard & Draw
+  if (phase.type === "draw") {
+    return (
+      <div
+        role="region"
+        aria-label="Draw replacement cards"
+        className="flex flex-col gap-2 rounded-2xl border-2 border-amber-400 bg-slate-950/95 p-3.5 shadow-xl"
+      >
+        <p className="text-center text-xs font-semibold text-emerald-100">
+          Tap cards in your hand above to discard ({selectedDrawIds.length} selected).
+        </p>
+        <button
+          type="button"
+          onClick={onDraw}
+          className="min-h-[48px] w-full rounded-xl bg-amber-400 px-4 py-2.5 text-sm font-extrabold text-slate-950 transition-transform hover:bg-amber-300 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+        >
+          {selectedDrawIds.length === 0
+            ? "Stand Pat (Keep All 5)"
+            : `Discard & Draw ${selectedDrawIds.length} Card${selectedDrawIds.length > 1 ? "s" : ""}`}
+        </button>
+      </div>
+    );
+  }
+
+  // 6. Cross Game Choose Line (handled inside CrossBoard)
+  if (phase.type === "choose-line") {
+    return (
+      <div className="flex min-h-[52px] items-center justify-center rounded-2xl border border-amber-400/50 bg-slate-950/85 px-4 py-3 text-center text-xs font-bold text-amber-200">
+        Select Vertical or Horizontal on the Cross board above and confirm for showdown.
+      </div>
+    );
+  }
+
+  // 7. No-Limit Betting Controls (thumb-zone, keyboard accessible, ARIA-labeled)
+  const potHalf = Math.min(maxTotalBet, Math.max(minRaiseTarget, state.currentBet + Math.round(state.pot / 2)));
+  const potFull = Math.min(maxTotalBet, Math.max(minRaiseTarget, state.currentBet + state.pot));
+  const canRaise = (openCheck.allowed || toCall > 0) && human.chips > toCall;
+
+  return (
+    <div
+      role="region"
+      aria-label="No-Limit betting controls"
+      className="flex flex-col gap-2.5 rounded-2xl border border-emerald-500/40 bg-slate-950/95 p-3 shadow-2xl"
+    >
+      {/* Pair to Open notice if applicable */}
+      {!openCheck.allowed && toCall === 0 && (
+        <p
+          role="status"
+          className="rounded-lg border border-amber-400/40 bg-amber-950/60 px-3 py-1.5 text-center text-xs font-semibold text-amber-200"
+        >
+          {openCheck.reason}
+        </p>
+      )}
+
+      {/* Nighttime Baseball Extended Fold Confirmation */}
+      {confirmGhostFold && variant.ghostSeat?.enabled && (
+        <div
+          role="alertdialog"
+          aria-label="Confirm fold in Nighttime Baseball Extended"
+          className="flex flex-col gap-2 rounded-xl border-2 border-rose-400 bg-rose-950/90 p-3 text-xs text-rose-100"
+        >
+          <p className="font-bold">
+            Warning: If you fold and the Ghost Seat wins this hand, the pot carries over and you
+            will sit out the restarted hand!
+          </p>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setConfirmGhostFold(false);
+                onBet({ type: "fold" });
+              }}
+              className="min-h-[44px] rounded-lg bg-rose-600 px-3 py-2 font-extrabold text-white hover:bg-rose-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+              Confirm Fold
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmGhostFold(false)}
+              className="min-h-[44px] rounded-lg border border-rose-300/40 bg-slate-900 px-3 py-2 font-bold text-white hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+            >
+              Stay In Hand
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Raise slider & quick presets */}
+      {canRaise && (
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <label htmlFor="nl-bet-slider" className="font-semibold text-emerald-200">
+              {toCall === 0 ? "Bet size" : "Raise to"}: <strong className="text-amber-300">${raiseAmount}</strong>
+            </label>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setRaiseAmount(minRaiseTarget)}
+                className="min-h-[32px] rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-[11px] font-bold text-slate-200 hover:border-amber-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+              >
+                Min
+              </button>
+              <button
+                type="button"
+                onClick={() => setRaiseAmount(potHalf)}
+                className="min-h-[32px] rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-[11px] font-bold text-slate-200 hover:border-amber-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+              >
+                ½ Pot
+              </button>
+              <button
+                type="button"
+                onClick={() => setRaiseAmount(potFull)}
+                className="min-h-[32px] rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-[11px] font-bold text-slate-200 hover:border-amber-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+              >
+                Pot
+              </button>
+            </div>
+          </div>
+          <input
+            id="nl-bet-slider"
+            type="range"
+            min={minRaiseTarget}
+            max={maxTotalBet}
+            step={Math.max(5, Math.floor(state.ante / 2))}
+            value={Math.min(maxTotalBet, Math.max(minRaiseTarget, raiseAmount))}
+            onChange={(e) => setRaiseAmount(Number(e.target.value))}
+            aria-label="No-Limit bet or raise amount"
+            className="h-3 w-full cursor-pointer accent-amber-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+          />
+        </div>
+      )}
+
+      {/* Primary Thumb-Zone Action Buttons (>= 48px tall) */}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <button
+          type="button"
+          onClick={() => {
+            if (variant.ghostSeat?.enabled && !confirmGhostFold) {
+              setConfirmGhostFold(true);
+            } else {
+              setConfirmGhostFold(false);
+              onBet({ type: "fold" });
+            }
+          }}
+          aria-label="Fold hand (shortcut F)"
+          className="min-h-[48px] rounded-xl border border-rose-500/50 bg-rose-950/70 px-3 py-2 text-sm font-extrabold text-rose-100 transition-transform hover:bg-rose-900/80 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+        >
+          Fold <span className="ml-1 text-[10px] opacity-60">[F]</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onBet(toCall === 0 ? { type: "check" } : { type: "call" })}
+          aria-label={
+            toCall === 0
+              ? "Check (shortcut C)"
+              : `Call ${Math.min(human.chips, toCall)} dollars (shortcut C)`
+          }
+          className="min-h-[48px] rounded-xl bg-emerald-500 px-3 py-2 text-sm font-extrabold text-slate-950 transition-transform hover:bg-emerald-400 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+        >
+          {toCall === 0
+            ? "Check"
+            : toCall >= human.chips
+              ? `Call All-In ($${human.chips})`
+              : `Call $${toCall}`}{" "}
+          <span className="ml-1 text-[10px] opacity-60">[C]</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={!canRaise}
+          onClick={() => onBet({ type: "raise", amount: raiseAmount })}
+          aria-label={`${toCall === 0 ? "Bet" : "Raise to"} ${raiseAmount} dollars (shortcut R)`}
+          className="min-h-[48px] rounded-xl bg-amber-400 px-3 py-2 text-sm font-extrabold text-slate-950 transition-transform hover:bg-amber-300 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+        >
+          {toCall === 0 ? `Bet $${raiseAmount}` : `Raise $${raiseAmount}`}{" "}
+          <span className="ml-1 text-[10px] opacity-60">[R]</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={(!openCheck.allowed && toCall === 0) || human.chips <= 0}
+          onClick={() => onBet({ type: "all-in" })}
+          aria-label={`Push All-In for ${human.chips} dollars (shortcut A)`}
+          className="min-h-[48px] rounded-xl border border-amber-300/70 bg-gradient-to-r from-amber-600 to-orange-600 px-3 py-2 text-sm font-extrabold text-white transition-transform hover:from-amber-500 hover:to-orange-500 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+        >
+          All-In (${human.chips}) <span className="ml-1 text-[10px] opacity-75">[A]</span>
+        </button>
+      </div>
+    </div>
+  );
+}

@@ -1,7 +1,15 @@
-export default function Home() {
-  return (
-    <main className="flex flex-1 items-center justify-center p-8">
-      <p className="text-slate-500">This app is being built.</p>
-    </main>
-  );
+import { HouseRulesPokerApp } from "@/components/house-rules-poker-app";
+import { getServerSession } from "@/lib/auth/server";
+
+export default async function HomePage() {
+  const session = await getServerSession();
+  const initialUser = session
+    ? {
+        id: session.user.id,
+        email: session.user.email,
+        name: session.user.name,
+      }
+    : null;
+
+  return <HouseRulesPokerApp initialUser={initialUser} />;
 }

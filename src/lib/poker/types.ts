@@ -1,0 +1,291 @@
+export type Suit = "spades" | "hearts" | "diamonds" | "clubs";
+
+export type Rank = 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14; // 11=J, 12=Q, 13=K, 14=A
+
+export interface Card {
+  id: string;
+  rank: Rank;
+  suit: Suit;
+  faceUp: boolean;
+  /** True when the card is in No Peeky Rafiki and hidden even from its owner until flipped */
+  noPeek?: boolean;
+  /** Optional cross position label */
+  position?: CrossPosition;
+}
+
+export type CrossPosition = "center" | "north" | "east" | "south" | "west";
+
+export type HandCategory =
+  | 0 // High Card
+  | 1 // One Pair
+  | 2 // Two Pair
+  | 3 // Three of a Kind
+  | 4 // Straight
+  | 5 // Flush
+  | 6 // Full House
+  | 7 // Four of a Kind
+  | 8 // Straight Flush
+  | 9 // Royal Flush
+  | 10; // Five of a Kind (wild cards)
+
+export interface WildSubstitution {
+  original: Card;
+  asRank: Rank;
+  asSuit: Suit;
+}
+
+export interface EvaluatedHand {
+  category: HandCategory;
+  categoryName: string;
+  description: string;
+  /** Lexicographic comparison score array */
+  score: number[];
+  bestFive: Card[];
+  wildSubstitutions: WildSubstitution[];
+  wildExplanation: string | null;
+}
+
+export type PhaseStepType =
+  | "deal-initial"
+  | "deal-card"
+  | "choose-flip"
+  | "flip-to-beat"
+  | "offer-up-card"
+  | "community-flip"
+  | "draw"
+  | "bet"
+  | "choose-line"
+  | "showdown";
+
+export interface PhaseStep {
+  id: string;
+  type: PhaseStepType;
+  label: string;
+  /** For deal-card */
+  count?: number;
+  faceUp?: boolean;
+  /** For community-flip */
+  positions?: CrossPosition[];
+  flipCount?: number;
+  /** For bet */
+  minHandToOpen?: HandCategory;
+  /** For draw */
+  maxDiscard?: number;
+  /** For offer-up-card */
+  upCardRound?: number;
+}
+
+export interface VariantRulesText {
+  overview: string;
+  deal: string;
+  specialRules: string[];
+  wildCards: string;
+  extraCosts: string;
+  handRankings: string;
+}
+
+export interface VariantDefinition {
+  id: string;
+  name: string;
+  shortName: string;
+  status: "playable" | "unconfigured";
+  statusNote?: string;
+  tagline: string;
+  category: "holdem-community" | "draw" | "stud" | "wild-novelty" | "house";
+  deck: {
+    suits: Suit[];
+    ranks: Rank[];
+    decks: number;
+  };
+  wildCards: {
+    ranks: Rank[];
+    description: string;
+  };
+  privateCards: {
+    initialDown: number;
+    initialUp: number;
+    maxPrivate: number;
+    noPeek?: boolean;
+  };
+  communityCards: {
+    layout: "none" | "line" | "cross";
+    count: number;
+    positions?: CrossPosition[];
+  };
+  drawPhases: {
+    maxDiscard: number;
+    label: string;
+  }[];
+  paidExtraActions: {
+    triggerRank: Rank;
+    costMultiplierOfAnte: number;
+    label: string;
+    description: string;
+  }[];
+  bettingRounds: {
+    name: string;
+    minHandToOpen?: HandCategory;
+  }[];
+  handRanking: {
+    type: "standard-high";
+    minHandToWin?: HandCategory;
+    chooseLine?: "cross";
+  };
+  splitPot: {
+    type: "none" | "lowest-spade-hole";
+    description: string;
+  };
+  ghostSeat?: {
+    enabled: boolean;
+    carryPotOnWin: boolean;
+    sitOutFoldedOnRestart: boolean;
+  };
+  cardOffer?: {
+    upCardsPerPlayer: number;
+    maxDeclinesBeforeForced: number;
+    finalHiddenCard: boolean;
+  };
+  phases: PhaseStep[];
+  rules: VariantRulesText;
+}
+
+export type CpuDifficulty = "rookie" | "casual" | "tight" | "tricky" | "aggressive" | "pro" | "shark";
+
+export interface SeatState {
+  id: string;
+  seatIndex: number;
+  name: string;
+  isHuman: boolean;
+  isCpu: boolean;
+  difficulty?: CpuDifficulty;
+  chips: number;
+  cards: Card[];
+  folded: boolean;
+  allIn: boolean;
+  sittingOut: boolean;
+  /** Sat out specifically because they folded before a Ghost Seat win */
+  satOutByGhost: boolean;
+  currentBet: number;
+  totalContribution: number;
+  hasActedThisRound: boolean;
+  lastAction?: string;
+  /** For Cross Game showdown line choice */
+  chosenLine?: "vertical" | "horizontal";
+}
+
+export interface GhostSeatState {
+  enabled: boolean;
+  name: string;
+  cards: Card[];
+  revealed: boolean;
+  evaluated?: EvaluatedHand;
+  wonHand?: boolean;
+}
+
+export interface SidePot {
+  amount: number;
+  eligibleSeatIds: string[];
+  label: string;
+}
+
+export interface CardOfferState {
+  card: Card;
+  offeredToSeatIndex: number;
+  declines: number;
+  maxDeclines: number;
+  mustTake: boolean;
+  receivedThisRound: string[];
+  roundIndex: number;
+}
+
+export interface PaidExtraPrompt {
+  seatIndex: number;
+  triggerCard: Card;
+  cost: number;
+  label: string;
+  description: string;
+}
+
+export interface FlipToBeatState {
+  targetHand: EvaluatedHand | null;
+  targetSeatIndex: number | null;
+  actedThisCycle: string[];
+}
+
+export interface ShowdownSeatSummary {
+  seatId: string;
+  seatName: string;
+  evaluated: EvaluatedHand;
+  lowestHoleSpade: Card | null;
+  chosenLine?: "vertical" | "horizontal";
+  wonAmount: number;
+  winReason: string[];
+}
+
+export interface ShowdownSummary {
+  headline: string;
+  explanations: string[];
+  potCarriedOver: number;
+  ghostWon: boolean;
+  satOutNextHandNames: string[];
+  seatSummaries: ShowdownSeatSummary[];
+  humanOutcome: "won" | "split" | "lost" | "folded" | "carryover";
+  failureInsight?: string;
+}
+
+export interface AnnouncementItem {
+  id: string;
+  text: string;
+  priority: "polite" | "assertive";
+  timestamp: number;
+}
+
+export type GameStage =
+  | "variant-pick"
+  | "ante-banner"
+  | "playing"
+  | "showdown"
+  | "match-over";
+
+export interface TableState {
+  handNumber: number;
+  stage: GameStage;
+  variantId: string;
+  dealerIndex: number;
+  ante: number;
+  carriedOverPot: number;
+  pot: number;
+  sidePots: SidePot[];
+  deck: Card[];
+  communityCards: Card[];
+  seats: SeatState[];
+  ghostSeat: GhostSeatState | null;
+  phaseIndex: number;
+  currentTurnIndex: number;
+  currentBet: number;
+  minRaise: number;
+  openedThisRound: boolean;
+  cardOffer: CardOfferState | null;
+  paidExtraPrompt: PaidExtraPrompt | null;
+  flipToBeat: FlipToBeatState | null;
+  pendingDrawSelection: string[];
+  turnDeadlineMs: number | null;
+  showdown: ShowdownSummary | null;
+  announcements: AnnouncementItem[];
+  actionLog: string[];
+  isDailyChallenge?: boolean;
+  dailySeed?: string;
+}
+
+export interface MetaProgress {
+  bankroll: number;
+  highestBankroll: number;
+  handsPlayed: number;
+  handsWon: number;
+  biggestPotWon: number;
+  variantsPlayed: string[];
+  variantsWon: string[];
+  checkInDays: string[];
+  dailyCompletedDates: string[];
+  dailyBestScoreByDate: Record<string, number>;
+}

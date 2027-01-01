@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Check, Copy, LogOut, Plus, Users } from "lucide-react";
+import { Check, Copy, LogOut, Pencil, Plus, Users, X } from "lucide-react";
 import type { BetAction } from "@/lib/poker/engine";
 import type { MetaProgress, TableState } from "@/lib/poker/types";
 import { PokerTable } from "./poker-table";
@@ -10,6 +10,7 @@ interface PrivateRoomPanelProps {
   displayName: string;
   guestId: string;
   meta: MetaProgress;
+  onDisplayNameChange?: (name: string) => void;
   onOpenRules: (variantId: string) => void;
 }
 
@@ -17,10 +18,14 @@ export function PrivateRoomPanel({
   displayName,
   guestId,
   meta,
+  onDisplayNameChange,
   onOpenRules,
 }: PrivateRoomPanelProps) {
   const [roomCode, setRoomCode] = useState<string | null>(null);
   const [joinInput, setJoinInput] = useState("");
+  const [playerNameInput, setPlayerNameInput] = useState(displayName);
+  const [editingRoomName, setEditingRoomName] = useState(false);
+  const [roomNameDraft, setRoomNameDraft] = useState(displayName);
   const [roomState, setRoomState] = useState<TableState | null>(null);
   const [viewerKey, setViewerKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -62,13 +67,18 @@ export function PrivateRoomPanel({
     };
   }, [roomCode, pollRoom]);
 
-  async function sendRoomAction(code: string, payload: Record<string, unknown>) {
+  async function sendRoomAction(
+    code: string,
+    payload: Record<string, unknown>,
+    overrideName?: string,
+  ): Promise<boolean> {
     setError(null);
+    const activeName = (overrideName ?? playerNameInput).trim() || displayName;
     try {
       const res = await fetch(`/api/rooms/${encodeURIComponent(code)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...payload, guestId, displayName }),
+        body: JSON.stringify({ ...payload, guestId, displayName: activeName }),
       });
       const data = (await res.json()) as {
         error?: string;
@@ -77,29 +87,38 @@ export function PrivateRoomPanel({
       };
       if (!res.ok) {
         setError(data.error ?? "Action failed.");
-        return;
+        return false;
       }
       if (data.state) setRoomState(data.state);
       if (data.viewerKey !== undefined) setViewerKey(data.viewerKey);
+      return true;
     } catch {
       setError("Network error communicating with private room.");
+      return false;
     }
   }
 
   async function handleCreateRoom() {
+    const cleanedName = playerNameInput.trim();
+    if (!cleanedName) {
+      setError("Enter your display name before creating a room.");
+      return;
+    }
+    onDisplayNameChange?.(cleanedName);
     setBusy(true);
     setError(null);
     try {
       const res = await fetch("/api/rooms", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ guestId, displayName }),
+        body: JSON.stringify({ guestId, displayName: cleanedName }),
       });
       const data = (await res.json()) as { code?: string; error?: string };
       if (!res.ok || !data.code) {
         setError(data.error ?? "Could not create room.");
         return;
       }
+      setRoomNameDraft(cleanedName);
       setRoomCode(data.code);
       await pollRoom(data.code);
     } catch {
@@ -111,16 +130,47 @@ export function PrivateRoomPanel({
 
   async function handleJoinRoom(e: React.FormEvent) {
     e.preventDefault();
+    const cleanedName = playerNameInput.trim();
+    if (!cleanedName) {
+      setError("Enter your display name before joining a room.");
+      return;
+    }
     const cleaned = joinInput.trim().toUpperCase();
     if (cleaned.length < 4) {
       setError("Enter a valid 6-character invite code.");
       return;
     }
+    onDisplayNameChange?.(cleanedName);
     setBusy(true);
     setError(null);
     try {
-      await sendRoomAction(cleaned, { action: "join" });
-      setRoomCode(cleaned);
+      const ok = await sendRoomAction(cleaned, { action: "join" }, cleanedName);
+      if (ok) {
+        setRoomNameDraft(cleanedName);
+        setRoomCode(cleaned);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSaveRoomName(e: React.FormEvent) {
+    e.preventDefault();
+    if (!roomCode) return;
+    const cleanedName = roomNameDraft.trim();
+    if (!cleanedName) {
+      setError("Enter a valid display name (1–24 characters).");
+      return;
+    }
+    setBusy(true);
+    try {
+      const ok = await sendRoomAction(roomCode, { action: "rename" }, cleanedName);
+      if (ok) {
+        setPlayerNameInput(cleanedName);
+        setRoomNameDraft(cleanedName);
+        onDisplayNameChange?.(cleanedName);
+        setEditingRoomName(false);
+      }
     } finally {
       setBusy(false);
     }
@@ -167,6 +217,28 @@ export function PrivateRoomPanel({
             {error}
           </p>
         )}
+
+        <div className="rounded-xl border border-emerald-700/40 bg-slate-900/80 p-3.5">
+          <label
+            htmlFor="online-display-name"
+            className="block text-xs font-extrabold tracking-wide text-emerald-200 uppercase"
+          >
+            Your Display Name
+          </label>
+          <p className="mt-0.5 text-[11px] text-slate-400">
+            Choose the name other players see at the table. You can also edit it anytime inside the
+            room.
+          </p>
+          <input
+            id="online-display-name"
+            type="text"
+            maxLength={24}
+            value={playerNameInput}
+            onChange={(e) => setPlayerNameInput(e.target.value)}
+            placeholder="Enter your name"
+            className="mt-2 min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm font-bold text-white focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400/50 sm:max-w-xs"
+          />
+        </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="flex flex-col justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/80 p-4">
@@ -224,6 +296,7 @@ export function PrivateRoomPanel({
     0,
     roomState.seats.findIndex((s) => s.id === viewerKey),
   );
+  const mySeatName = roomState.seats[humanSeatIndex]?.name ?? playerNameInput;
 
   return (
     <div className="flex flex-col gap-3">
@@ -255,17 +328,68 @@ export function PrivateRoomPanel({
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setRoomCode(null);
-            setRoomState(null);
-          }}
-          className="flex min-h-[36px] items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/60 px-3 py-1 text-xs font-bold text-rose-200 hover:bg-rose-900/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
-        >
-          <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-          Leave Room
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {editingRoomName ? (
+            <form
+              onSubmit={(e) => void handleSaveRoomName(e)}
+              className="flex flex-wrap items-center gap-1.5"
+            >
+              <input
+                type="text"
+                maxLength={24}
+                value={roomNameDraft}
+                onChange={(e) => setRoomNameDraft(e.target.value)}
+                aria-label="Edit your display name in this room"
+                autoFocus
+                className="min-h-[36px] w-36 rounded-lg border border-amber-400 bg-slate-900 px-2.5 text-xs font-bold text-white focus:outline-none focus:ring-2 focus:ring-amber-400/50"
+              />
+              <button
+                type="submit"
+                disabled={busy}
+                className="flex min-h-[36px] items-center gap-1 rounded-lg bg-amber-400 px-2.5 py-1 text-xs font-extrabold text-slate-950 hover:bg-amber-300 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              >
+                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                Save
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingRoomName(false);
+                  setRoomNameDraft(mySeatName);
+                }}
+                aria-label="Cancel editing name"
+                className="flex min-h-[36px] items-center rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs font-bold text-slate-300 hover:border-slate-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </form>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setRoomNameDraft(mySeatName);
+                setEditingRoomName(true);
+              }}
+              className="flex min-h-[36px] items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-950/60 px-3 py-1 text-xs font-bold text-emerald-100 hover:border-amber-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+            >
+              <Pencil className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+              <span>{mySeatName}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setEditingRoomName(false);
+              setRoomCode(null);
+              setRoomState(null);
+            }}
+            className="flex min-h-[36px] items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/60 px-3 py-1 text-xs font-bold text-rose-200 hover:bg-rose-900/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+          >
+            <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+            Leave Room
+          </button>
+        </div>
       </div>
 
       {error && (

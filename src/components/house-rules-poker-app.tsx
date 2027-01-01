@@ -777,6 +777,10 @@ export function HouseRulesPokerApp({
             displayName={displayName}
             guestId={guestId}
             meta={meta}
+            onDisplayNameChange={(name) => {
+              setDisplayName(name);
+              if (!signedInUser) setStoredGuestName(name);
+            }}
             onOpenRules={(vid) => setRulesModalVariantId(vid)}
           />
         )}

@@ -199,14 +199,16 @@ export async function POST(
 
   let state = row.state_json as TableState;
   let status = String(row.status);
+  let hostName = String(row.host_name);
   const seatIndex = state.seats.findIndex((s) => s.id === key);
 
   if (body.action === "join") {
+    const requestedName = sanitizeDisplayName(body.displayName);
     if (seatIndex === -1) {
       if (state.seats.length >= MAX_HUMAN_SEATS) {
         return NextResponse.json({ error: "Room is full (6 human seats max)." }, { status: 400 });
       }
-      const displayName = sanitizeDisplayName(body.displayName) ?? defaultName;
+      const displayName = requestedName ?? defaultName;
       const newSeat = {
         id: key,
         seatIndex: state.seats.length,
@@ -223,6 +225,7 @@ export async function POST(
         totalContribution: 0,
         hasActedThisRound: false,
       };
+      const joinText = `${displayName} joined the private table.`;
       state = {
         ...state,
         seats: [...state.seats, newSeat],
@@ -230,12 +233,65 @@ export async function POST(
           ...state.announcements.slice(-14),
           {
             id: `join-${Date.now()}`,
-            text: `${displayName} joined the private table.`,
+            text: joinText,
             priority: "polite",
             timestamp: Date.now(),
           },
         ],
+        actionLog: [...(state.actionLog ?? []).slice(-119), joinText],
       };
+    } else if (requestedName && state.seats[seatIndex].name !== requestedName) {
+      const oldName = state.seats[seatIndex].name;
+      const renameText = `${oldName} changed their name to ${requestedName}.`;
+      state = {
+        ...state,
+        seats: state.seats.map((s, idx) =>
+          idx === seatIndex ? { ...s, name: requestedName } : s,
+        ),
+        announcements: [
+          ...state.announcements.slice(-14),
+          {
+            id: `rename-${Date.now()}`,
+            text: renameText,
+            priority: "polite",
+            timestamp: Date.now(),
+          },
+        ],
+        actionLog: [...(state.actionLog ?? []).slice(-119), renameText],
+      };
+      if (String(row.host_player_key) === key) {
+        hostName = requestedName;
+      }
+    }
+  } else if (body.action === "rename") {
+    if (seatIndex === -1) return NextResponse.json({ error: "Not seated." }, { status: 403 });
+    const newName = sanitizeDisplayName(body.displayName);
+    if (!newName) {
+      return NextResponse.json(
+        { error: "Enter a valid display name (1–24 characters)." },
+        { status: 400 },
+      );
+    }
+    const oldName = state.seats[seatIndex].name;
+    if (oldName !== newName) {
+      const renameText = `${oldName} changed their name to ${newName}.`;
+      state = {
+        ...state,
+        seats: state.seats.map((s, idx) => (idx === seatIndex ? { ...s, name: newName } : s)),
+        announcements: [
+          ...state.announcements.slice(-14),
+          {
+            id: `rename-${Date.now()}`,
+            text: renameText,
+            priority: "polite",
+            timestamp: Date.now(),
+          },
+        ],
+        actionLog: [...(state.actionLog ?? []).slice(-119), renameText],
+      };
+      if (String(row.host_player_key) === key) {
+        hostName = newName;
+      }
     }
   } else if (body.action === "select-variant") {
     if (seatIndex !== state.dealerIndex) {
@@ -338,7 +394,7 @@ export async function POST(
 
   await sql`
     UPDATE poker_rooms
-    SET status = ${status}, state_json = ${JSON.stringify(state)}::jsonb, updated_at = NOW()
+    SET status = ${status}, host_name = ${hostName}, state_json = ${JSON.stringify(state)}::jsonb, updated_at = NOW()
     WHERE code = ${code}
   `;
 
